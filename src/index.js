@@ -24,8 +24,13 @@ const SCHEMA = {
     }
   },
   required: [
-    "completion", "theme", "blending",
-    "symmetry", "harmony", "polish", "feedback"
+    "completion",
+    "theme",
+    "blending",
+    "symmetry",
+    "harmony",
+    "polish",
+    "feedback"
   ]
 };
 
@@ -44,6 +49,8 @@ function json(data, status = 200) {
 
 export default {
   async fetch(request, env) {
+
+    // CORS preflight
     if (request.method === "OPTIONS") {
       return new Response(null, {
         status: 204,
@@ -55,15 +62,20 @@ export default {
       });
     }
 
+    // Only POST is allowed
     if (request.method !== "POST") {
       return json({ error: "Method not allowed" }, 405);
     }
 
+    // Check OpenAI Secret
     if (!env.OPENAI_API_KEY) {
-      return json({ error: "OPENAI_API_KEY is missing" }, 500);
+      return json({
+        error: "OPENAI_API_KEY is missing"
+      }, 500);
     }
 
     let body;
+
     try {
       body = await request.json();
     } catch {
@@ -73,6 +85,7 @@ export default {
     const imageData = body?.imageData;
     const prompt = body?.prompt;
 
+    // Validate image
     if (
       typeof imageData !== "string" ||
       !/^data:image\/(png|jpeg|jpg|webp);base64,/i.test(imageData)
@@ -84,6 +97,7 @@ export default {
       return json({ error: "Image too large" }, 413);
     }
 
+    // Validate prompt
     if (
       typeof prompt !== "string" ||
       prompt.length < 20 ||
@@ -93,6 +107,7 @@ export default {
     }
 
     try {
+
       const response = await fetch(
         "https://api.openai.com/v1/responses",
         {
@@ -104,21 +119,28 @@ export default {
           body: JSON.stringify({
             model: env.OPENAI_MODEL || "gpt-4.1-mini",
             store: false,
-            input: [{
-              role: "user",
-              content: [
-                {
-                  type: "input_text",
-                  text: prompt +
-                    "\nEvaluate visible makeup artistry only. Do not judge natural attractiveness or personal traits. Give specific, evidence-based feedback."
-                },
-                {
-                  type: "input_image",
-                  image_url: imageData,
-                  detail: "high"
-                }
-              ]
-            }],
+            input: [
+              {
+                role: "user",
+                content: [
+                  {
+                    type: "input_text",
+                    text:
+                      prompt +
+                      "\nEvaluate visible makeup artistry only. " +
+                      "Do not judge the person's identity, appearance, " +
+                      "or facial attractiveness. " +
+                      "Return scores according to the six categories. " +
+                      "Be fair, consistent and specific."
+                  },
+                  {
+                    type: "input_image",
+                    image_url: imageData,
+                    detail: "high"
+                  }
+                ]
+              }
+            ],
             text: {
               format: {
                 type: "json_schema",
@@ -135,48 +157,72 @@ export default {
 
       if (!response.ok) {
         return json({
-          error: data?.error?.message || "OpenAI request failed"
+          error:
+            data.error?.message ||
+            "OpenAI request failed"
         }, 502);
       }
 
+      // Extract OpenAI response
       let resultText = "";
 
       for (const item of data.output || []) {
         if (item.type === "message") {
           for (const part of item.content || []) {
             if (part.type === "output_text") {
-              resultText = part.text;
+              resultText += part.text;
             }
           }
         }
       }
 
       if (!resultText) {
-        return json({ error: "No AI result returned" }, 502);
+        return json({
+          error: "No AI result returned"
+        }, 502);
       }
 
-      const scores = JSON.parse(resultText);
+      // Parse AI scores
+      let scores;
 
+      try {
+        scores = JSON.parse(resultText);
+      } catch {
+        return json({
+          error: "Invalid AI response JSON"
+        }, 502);
+      }
+
+      // Validate six score categories
       for (const [key, max] of Object.entries(LIMITS)) {
         if (
           !Number.isInteger(scores[key]) ||
           scores[key] < 0 ||
           scores[key] > max
         ) {
-          return json({ error: "Invalid score: " + key }, 502);
+          return json({
+            error: "Invalid score: " + key
+          }, 502);
         }
       }
 
+      // Validate feedback
       if (
         !Array.isArray(scores.feedback) ||
         scores.feedback.length < 1 ||
-        scores.feedback.some(x => typeof x !== "string")
+        scores.feedback.some(
+          item => typeof item !== "string"
+        )
       ) {
-        return json({ error: "Invalid feedback" }, 502);
+        return json({
+          error: "Invalid feedback"
+        }, 502);
       }
 
+      // Calculate total score
       const total = Object.keys(LIMITS).reduce(
-        (sum, key) => sum + scores[key], 0
+        (sum, key) => sum + scores[key],
+        0
       );
 
       return json({
@@ -187,10 +233,11 @@ export default {
       });
 
     } catch (error) {
+
       return json({
         error: error.message || "Evaluation failed"
       }, 502);
+
     }
   }
 };
-
