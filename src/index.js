@@ -52,10 +52,31 @@ function malaysiaMonthKey() {
 }
 
 function b64url(input) {
-  const bytes = typeof input === "string" ? new TextEncoder().encode(input) : input;
+  let bytes;
+
+  if (typeof input === "string") {
+    bytes = new TextEncoder().encode(input);
+  } else if (input instanceof ArrayBuffer) {
+    // Web Crypto returns ArrayBuffer for crypto.subtle.sign/digest.
+    bytes = new Uint8Array(input);
+  } else if (ArrayBuffer.isView(input)) {
+    // Also support Uint8Array, DataView and other typed-array views.
+    bytes = new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+  } else if (Array.isArray(input)) {
+    bytes = Uint8Array.from(input);
+  } else {
+    throw new TypeError("b64url expects a string, ArrayBuffer, typed-array view, or byte array.");
+  }
+
   let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+
+  return btoa(binary)
+    .replace(/=/g, "")
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_");
 }
 
 function pemToArrayBuffer(pem) {
