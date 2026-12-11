@@ -353,7 +353,8 @@ async function firestoreCommit(env, accessToken, transaction, writes) {
 }
 
 function documentName(env, path) {
-  return `${firestoreBase(env)}/${path}`;
+  if (!env.FIREBASE_PROJECT_ID) throw new Error("FIREBASE_PROJECT_ID is missing.");
+  return `projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents/${path}`;
 }
 
 async function transactWallet(env, accessToken, uid, mutator, extraReads = []) {
