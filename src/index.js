@@ -621,7 +621,10 @@ if (ready) {
 
     const auth = getAuth(app);
     const provider = new GoogleAuthProvider();
-    provider.setCustomParameters({ prompt: 'select_account' });
+
+    provider.setCustomParameters({
+      prompt: 'select_account'
+    });
 
     let authReady = false;
 
@@ -633,7 +636,7 @@ if (ready) {
         $('userEmail').textContent = user.email || 'Google account';
         status('Google sign-in successful. Check that this is the Cheekbone Studio account.');
       } else if (authReady) {
-        status('Not signed in. The Google redirect did not complete. Please try again.');
+        status('V108: Not signed in. Google redirect returned without an active Firebase session.');
       }
     };
 
@@ -643,23 +646,28 @@ if (ready) {
         authReady = true;
         renderAuthState(user);
       },
-      error => status('Firebase authentication state error: ' + (error.message || 'Please reload this page.'))
+      error => {
+        status('Firebase authentication state error: ' +
+          (error.code || '') + ' ' + (error.message || 'Please reload this page.'));
+      }
     );
 
-    status('Checking your Google sign-in session…');
+    status('V108: Checking Google sign-in session…');
 
     await setPersistence(auth, browserLocalPersistence);
 
     try {
       const redirectResult = await getRedirectResult(auth);
 
-      if (redirectResult?.user) {
+      if (redirectResult && redirectResult.user) {
         renderAuthState(redirectResult.user);
       } else if (auth.currentUser) {
         renderAuthState(auth.currentUser);
       }
     } catch (error) {
-      status('Google sign-in failed: ' + (error.code || '') + ' ' + (error.message || 'Please try again.'));
+      status('Google sign-in failed: ' +
+        (error.code || '') + ' ' +
+        (error.message || 'Please try again.'));
     }
 
     $('signIn').addEventListener('click', async () => {
@@ -669,13 +677,19 @@ if (ready) {
         await setPersistence(auth, browserLocalPersistence);
         await signInWithRedirect(auth, provider);
       } catch (error) {
-        status('Could not start Google sign-in: ' + (error.code || '') + ' ' + (error.message || 'Please try again.'));
+        status('Could not start Google sign-in: ' +
+          (error.code || '') + ' ' +
+          (error.message || 'Please try again.'));
       }
     });
 
     $('signOut').addEventListener('click', async () => {
-      await signOut(auth);
-      status('You have been signed out.');
+      try {
+        await signOut(auth);
+        status('You have been signed out.');
+      } catch (error) {
+        status('Sign-out failed: ' + (error.message || 'Please try again.'));
+      }
     });
 
     $('deleteAccount').addEventListener('click', async () => {
@@ -686,9 +700,14 @@ if (ready) {
         return;
       }
 
-      if (!confirm('Permanently delete the Cheekbone Studio account for ' + (user.email || 'this Google account') + '? This cannot be undone.')) return;
+      if (!confirm(
+        'Permanently delete the Cheekbone Studio account for ' +
+        (user.email || 'this Google account') + '? This cannot be undone.'
+      )) return;
 
-      if (!confirm('Final confirmation: delete the account, wallet, unused tokens and public shared looks, and request Premium auto-renewal cancellation?')) return;
+      if (!confirm(
+        'Final confirmation: delete the account, wallet, unused tokens and public shared looks, and request Premium auto-renewal cancellation?'
+      )) return;
 
       const button = $('deleteAccount');
       button.disabled = true;
@@ -707,7 +726,9 @@ if (ready) {
             'Authorization': 'Bearer ' + idToken,
             'X-Firebase-AppCheck': appCheckResult.token
           },
-          body: JSON.stringify({ confirmation: 'DELETE_MY_ACCOUNT' })
+          body: JSON.stringify({
+            confirmation: 'DELETE_MY_ACCOUNT'
+          })
         });
 
         const result = await response.json().catch(() => ({}));
@@ -723,12 +744,14 @@ if (ready) {
 
       } catch (error) {
         button.disabled = false;
-        status('Deletion was not completed: ' + (error.message || 'Please contact support.'));
+        status('Deletion was not completed: ' +
+          (error.message || 'Please contact support.'));
       }
     });
 
   } catch (error) {
-    status('The secure deletion page could not start: ' + (error.message || 'Please contact support.'));
+    status('The secure deletion page could not start: ' +
+      (error.message || 'Please contact support.'));
   }
 }
 </script></body></html>`;
