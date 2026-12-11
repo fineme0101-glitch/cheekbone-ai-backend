@@ -385,13 +385,16 @@ function walletView(wallet) {
   const premiumActive = wallet.premiumExpiryMs > Date.now();
   const monthlyLimit = premiumActive ? PREMIUM_MONTHLY_LIMIT : FREE_MONTHLY_LIMIT;
   const monthlyUsed = premiumActive ? wallet.premiumMonthlyUsed : wallet.freeMonthlyUsed;
+  const monthlyRemaining = Math.max(0, monthlyLimit - monthlyUsed);
   return {
     premiumActive,
+    isPremium: premiumActive,
     premiumExpiryMs: wallet.premiumExpiryMs,
     extraTokens: wallet.extraTokens,
     monthlyLimit,
     monthlyUsed,
-    monthlyRemaining: Math.max(0, monthlyLimit - monthlyUsed),
+    monthlyRemaining,
+    monthlyEvaluationsRemaining: monthlyRemaining,
     monthKey: wallet.monthKey
   };
 }
