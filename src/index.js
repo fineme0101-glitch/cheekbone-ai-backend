@@ -51,11 +51,21 @@ function malaysiaMonthKey() {
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
 }
 
+// FIXED: handles ArrayBuffer returned by crypto.subtle.sign()
 function b64url(input) {
-  const bytes = typeof input === "string" ? new TextEncoder().encode(input) : input;
+  const bytes = typeof input === "string"
+    ? new TextEncoder().encode(input)
+    : new Uint8Array(input);
+
   let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
+  for (const byte of bytes) {
+    binary += String.fromCharCode(byte);
+  }
+
+  return btoa(binary)
+    .replace(/=/g, "")
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_");
 }
 
 function pemToArrayBuffer(pem) {
@@ -363,7 +373,7 @@ async function handlePremiumVerification(env, accessToken, uid, body) {
 
 async function reserveEvaluationCredit(env, accessToken, uid) {
   let source = null;
-  const { wallet } = await transactWallet(env, accessToken, uid, async current => {
+  await transactWallet(env, accessToken, uid, async current => {
     resetMonthly(current);
     const premium = current.premiumExpiryMs > Date.now();
     if (premium && current.premiumMonthlyUsed < PREMIUM_MONTHLY_LIMIT) {
@@ -381,7 +391,7 @@ async function reserveEvaluationCredit(env, accessToken, uid) {
     return {};
   });
   if (!source) throw new Error("No AI Judge evaluations remaining. Buy 3 extra tokens or check your Premium plan.");
-  return { source, wallet };
+  return { source };
 }
 
 async function refundEvaluationCredit(env, accessToken, uid, source) {
@@ -439,24 +449,38 @@ async function handleJudge(request, env, accessToken, uid, body) {
 
 export default {
   async fetch(request, env) {
-    if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders() });
+    if (request.method === "OPTIONS") {
+      return new Response(null, { status: 204, headers: corsHeaders() });
+    }
     if (request.method !== "POST") return json({ error: "Method not allowed." }, 405);
+
     let body;
-    try { body = await request.json(); }
-    catch { return json({ error: "Invalid JSON." }, 400); }
+    try {
+      body = await request.json();
+    } catch {
+      return json({ error: "Invalid JSON." }, 400);
+    }
+
     try {
       const uid = await authenticateFirebase(request, env);
       const accessToken = await getGoogleAccessToken(env);
       await verifyFirebaseAppCheck(request, env, accessToken);
       const path = new URL(request.url).pathname.replace(/\/$/, "") || "/";
+
       if (path === "/wallet") return json(await walletResponse(env, accessToken, uid));
       if (path === "/purchase/verify") return await handleTokenPurchase(env, accessToken, uid, body);
       if (path === "/subscription/verify") return await handlePremiumVerification(env, accessToken, uid, body);
       if (path === "/judge" || path === "/") return await handleJudge(request, env, accessToken, uid, body);
+
       return json({ error: "Not found." }, 404);
     } catch (error) {
       const message = error?.message || "Request failed.";
-      const status = /Authentication required|Firebase authentication failed|App Check token is required|App Check verification failed/.test(message) ? 401 : /No AI Judge evaluations remaining/.test(message) ? 402 : 500;
+      const status =
+        /Authentication required|Firebase authentication failed|App Check token is required|App Check verification failed/.test(message)
+          ? 401
+          : /No AI Judge evaluations remaining/.test(message)
+            ? 402
+            : 500;
       return json({ error: message }, status);
     }
   }
