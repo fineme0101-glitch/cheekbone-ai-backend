@@ -496,35 +496,37 @@ async function handlePremiumVerification(env, accessToken, uid, body) {
 }
 
 async function handleJudge(request, env, accessToken, uid, body) {
-  const image = String(body.image || "");
-  const theme = String(body.theme || "Everyday Makeup");
-  if (!image.startsWith("data:image/")) return json({ error: "A valid makeup image is required." }, 400);
+  // Android Capacitor plugin sends imageData + prompt. Keep image/theme aliases
+  // for backward compatibility with older clients and test callers.
+  const imageValue = body?.imageData ?? body?.image ?? "";
+  const image = typeof imageValue === "string" ? imageValue.trim() : "";
+  const clientPromptValue = body?.prompt;
+  const clientPrompt = typeof clientPromptValue === "string" ? clientPromptValue.trim() : "";
+  const theme = String(body?.theme || "Everyday Makeup").slice(0, 200);
+  if (!/^data:image\/(png|jpeg|jpg|webp);base64,/i.test(image)) {
+    return json({ error: "A valid makeup image is required. Expected imageData as a base64 data URL." }, 400);
+  }
+  if (image.length > 8000000) return json({ error: "Makeup image is too large." }, 413);
+  if (clientPrompt.length > 6000) return json({ error: "Judging prompt is too long." }, 400);
   const reservation = await reserveEvaluationCredit(env, accessToken, uid);
   try {
     if (!env.OPENAI_API_KEY) throw new Error("OPENAI_API_KEY secret is missing.");
-    const prompt = `You are a strict professional makeup judge for a makeup simulator.
+    const prompt = `${clientPrompt ? `APP-PROVIDED CLIENT AND CHALLENGE BRIEF:\n${clientPrompt}\n\n` : `Theme: ${theme}\n\n`}You are a strict professional makeup judge for Cheekbone Studio.
 
-Evaluate ONLY makeup visibly applied by the user. Do not reward natural facial beauty, skin quality, facial symmetry, attractiveness, lighting, filters, or the model's natural features.
+Evaluate ONLY makeup visibly applied by the user. Do not reward natural facial beauty, skin quality, facial symmetry, attractiveness, lighting, filters, hairstyle, or the model's natural features.
 
-Theme: ${theme}
+Scoring maxima: completion 25, theme 20, blending 20, symmetry 15, harmony 10, polish 10. Return integer scores only.
 
-Scoring:
-- completion: 0-25, amount and completeness of visibly applied makeup.
-- theme: 0-20, how well the visible makeup matches the requested theme.
-- blending: 0-20, blending and technique.
-- symmetry: 0-15, placement symmetry of the makeup.
-- harmony: 0-10, color coordination.
-- polish: 0-10, final professional finish.
-
-Strict rules:
-- If no clearly visible applied makeup is present, set makeupDetected=false and set every score to 0.
-- Bare natural skin, naturally red lips, naturally dark eyebrows, and naturally long eyelashes are NOT makeup.
+Strict evidence rules:
+- If no clearly visible user-applied makeup is present, set makeupDetected=false and set every score to 0.
+- Bare natural skin, naturally red lips, naturally dark eyebrows, naturally long eyelashes, facial artwork, and lighting are NOT makeup.
 - If only one small makeup area is visible, completion must be very low.
 - Do not assume makeup exists because the theme requests it.
 - Score only what is clearly visible in the supplied image.
+- Compare visible colors, style, placement and finish with the supplied challenge/theme brief.
 - Do not invent makeup products or techniques that cannot be seen.
-- Feedback must be specific to visible makeup and useful for improvement.
-- Return integer scores only.`;
+- Feedback must contain three concise, specific observations grounded in the image, including at least one improvement suggestion.
+- Return only the required JSON object.`;
 
     const response = await fetch("https://api.openai.com/v1/responses", {
       method: "POST",
@@ -538,7 +540,7 @@ Strict rules:
           role: "user",
           content: [
             { type: "input_text", text: prompt },
-            { type: "input_image", image_url: image }
+            { type: "input_image", image_url: image, detail: "high" }
           ]
         }],
         text: {
