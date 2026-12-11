@@ -557,14 +557,30 @@ async function refundEvaluationCredit(env, accessToken, uid, source) {
 
 async function handleJudge(request, env, accessToken, uid, body) {
   if (!env.OPENAI_API_KEY) return json({ error: "OPENAI_API_KEY is missing." }, 500);
+  const beforeImageData = body?.beforeImageData;
   const imageData = body?.imageData;
   const prompt = body?.prompt;
-  if (typeof imageData !== "string" || !/^data:image\/(png|jpeg|jpg|webp);base64,/i.test(imageData)) return json({ error: "Invalid image data." }, 400);
-  if (imageData.length > 8000000) return json({ error: "Image too large." }, 413);
+
+  const validImage = value => typeof value === "string" && /^data:image\/(png|jpeg|jpg|webp);base64,/i.test(value);
+  if (!validImage(beforeImageData)) return json({ error: "Invalid BEFORE image data." }, 400);
+  if (!validImage(imageData)) return json({ error: "Invalid AFTER image data." }, 400);
+  if (beforeImageData.length > 8000000 || imageData.length > 8000000) return json({ error: "Before/after image too large." }, 413);
   if (typeof prompt !== "string" || prompt.length < 20 || prompt.length > 6000) return json({ error: "Invalid judging prompt." }, 400);
 
   const reservation = await reserveEvaluationCredit(env, accessToken, uid);
   try {
+    const comparisonInstructions = [
+      "You are given TWO images of the exact same client portrait from Cheekbone Studio.",
+      "IMAGE 1 is BEFORE: the original portrait with all user-applied makeup pigment layers deliberately removed.",
+      "IMAGE 2 is AFTER: the same portrait with the user's applied makeup pigment layers rendered.",
+      "MANDATORY: Compare IMAGE 2 directly against IMAGE 1. Award points ONLY for visible makeup changes added by the user between these images.",
+      "Do not count anything already present in IMAGE 1: natural facial features, natural lip colour, brows, skin shading, face artwork, hair, lighting, or illustration details are not makeup application.",
+      "If IMAGE 2 is identical or nearly identical to IMAGE 1, or if no convincing user-applied makeup pigment is visible in IMAGE 2 relative to IMAGE 1, set makeupDetected=false.",
+      "If makeupDetected=false, scores MUST be completion 0-2, theme 0-2, blending 0-2, symmetry 0-2, harmony 0-1, polish 0-1 (maximum total 10). Feedback must explicitly say that no clear applied makeup was detected.",
+      "If makeupDetected=true, evaluate only the visible differences introduced in IMAGE 2, using the requested style and exact category maxima. A few small marks must not receive high completion or polish scores.",
+      "Never infer makeup from the model's attractiveness or from the BEFORE image. Return only the required JSON."
+    ].join(" ");
+
     const response = await fetch("https://api.openai.com/v1/responses", {
       method: "POST",
       headers: { Authorization: `Bearer ${env.OPENAI_API_KEY}`, "Content-Type": "application/json" },
@@ -572,7 +588,10 @@ async function handleJudge(request, env, accessToken, uid, body) {
         model: env.OPENAI_MODEL || "gpt-4.1-mini",
         store: false,
         input: [{ role: "user", content: [
-          { type: "input_text", text: prompt + "\nMANDATORY INDEPENDENT CHECK: First decide whether user-applied makeup is visibly present, excluding natural facial beauty, skin, lips, brows, hair and lighting. Set makeupDetected=false if there is no convincing applied makeup. When false, the maximum scores are completion 2, theme 2, blending 2, symmetry 2, harmony 1, polish 1 (10 total). When true, use the full category maxima. Theme score must be based on the supplied theme description, target color mood, keywords and occasion. Never award points for attractiveness or untouched areas. Return the required JSON fields." },
+          { type: "input_text", text: comparisonInstructions + "\n\nCLIENT/THEME JUDGING BRIEF:\n" + prompt },
+          { type: "input_text", text: "IMAGE 1 — BEFORE (original portrait, no user makeup):" },
+          { type: "input_image", image_url: beforeImageData, detail: "high" },
+          { type: "input_text", text: "IMAGE 2 — AFTER (portrait after user makeup application):" },
           { type: "input_image", image_url: imageData, detail: "high" }
         ] }],
         text: { format: { type: "json_schema", name: "cheekbone_judgement", strict: true, schema: SCHEMA } }
@@ -600,7 +619,6 @@ async function handleJudge(request, env, accessToken, uid, body) {
     return json({ error: error.message || "Evaluation failed. Token refund was attempted." }, 502);
   }
 }
-
 
 function accountDeletionPage(env) {
   const projectId = String(env.FIREBASE_PROJECT_ID || "cheekbone-studio");
