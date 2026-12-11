@@ -590,8 +590,7 @@ import {
   getAuth,
   GoogleAuthProvider,
   onAuthStateChanged,
-  signInWithRedirect,
-  getRedirectResult,
+  signInWithPopup,
   signOut,
   setPersistence,
   browserLocalPersistence
@@ -636,7 +635,7 @@ if (ready) {
         $('userEmail').textContent = user.email || 'Google account';
         status('Google sign-in successful. Check that this is the Cheekbone Studio account.');
       } else if (authReady) {
-        status('V108: Not signed in. Google redirect returned without an active Firebase session.');
+        status('V109: Not signed in. Please use Continue with Google to open the sign-in popup.');
       }
     };
 
@@ -652,34 +651,28 @@ if (ready) {
       }
     );
 
-    status('V108: Checking Google sign-in session…');
+    status('V109: Google sign-in popup is ready.');
 
     await setPersistence(auth, browserLocalPersistence);
 
-    try {
-      const redirectResult = await getRedirectResult(auth);
-
-      if (redirectResult && redirectResult.user) {
-        renderAuthState(redirectResult.user);
-      } else if (auth.currentUser) {
-        renderAuthState(auth.currentUser);
-      }
-    } catch (error) {
-      status('Google sign-in failed: ' +
-        (error.code || '') + ' ' +
-        (error.message || 'Please try again.'));
+    if (auth.currentUser) {
+      renderAuthState(auth.currentUser);
     }
 
     $('signIn').addEventListener('click', async () => {
-      status('Opening Google sign-in…');
+      status('Opening Google sign-in window…');
+      $('signIn').disabled = true;
 
       try {
         await setPersistence(auth, browserLocalPersistence);
-        await signInWithRedirect(auth, provider);
+        const credential = await signInWithPopup(auth, provider);
+        renderAuthState(credential.user);
       } catch (error) {
-        status('Could not start Google sign-in: ' +
-          (error.code || '') + ' ' +
-          (error.message || 'Please try again.'));
+        const code = error.code || 'unknown';
+        const message = error.message || 'Please try again.';
+        status('Google sign-in failed (' + code + '): ' + message);
+      } finally {
+        $('signIn').disabled = false;
       }
     });
 
