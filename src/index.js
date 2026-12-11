@@ -143,7 +143,7 @@ async function authenticateFirebase(request, env) {
 
 
 async function isGoogleProviderAccount(request, env) {
-  const idToken = (request.headers.get("Authorization") || "").replace(/^Bearer\\s+/, "");
+  const idToken = (request.headers.get("Authorization") || "").replace(/^Bearer\s+/, "");
   if (!idToken || !env.FIREBASE_WEB_API_KEY) return false;
   const response = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${env.FIREBASE_WEB_API_KEY}`, {
     method: "POST",
