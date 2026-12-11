@@ -586,43 +586,150 @@ function accountDeletionPage(env) {
 </section><footer>Cheekbone Studio account deletion · Securely verified with Google and Firebase</footer></main>
 <script type="module">
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js';
-import { getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithRedirect, getRedirectResult, signOut } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
-import { initializeAppCheck, ReCaptchaEnterpriseProvider, getToken } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-app-check.js';
-const firebaseConfig=${configJson};
-const recaptchaSiteKey=${siteKeyJson};
-const ready=${ready?'true':'false'};
-const $=id=>document.getElementById(id);
-const status=(message)=>{$('status').textContent=message;};
-if(ready){
- try{
-  const app=initializeApp(firebaseConfig);
-  const appCheck=initializeAppCheck(app,{provider:new ReCaptchaEnterpriseProvider(recaptchaSiteKey),isTokenAutoRefreshEnabled:true});
-  const auth=getAuth(app);
-  const provider=new GoogleAuthProvider();
-  provider.setCustomParameters({prompt:'select_account'});
-  getRedirectResult(auth).catch(error=>status('Google sign-in failed: '+(error.message||'Please try again.')));
-  onAuthStateChanged(auth,user=>{
-   $('signedOut').classList.toggle('hidden',!!user);
-   $('signedIn').classList.toggle('hidden',!user);
-   if(user)$('userEmail').textContent=user.email||'Google account';
-  });
-  $('signIn').addEventListener('click',async()=>{status('Opening Google sign-in…');try{await signInWithRedirect(auth,provider);}catch(error){status('Could not start Google sign-in: '+(error.message||'Please try again.'));}});
-  $('signOut').addEventListener('click',async()=>{await signOut(auth);status('You have been signed out.');});
-  $('deleteAccount').addEventListener('click',async()=>{
-   const user=auth.currentUser;if(!user){status('Please sign in again.');return;}
-   if(!confirm('Permanently delete the Cheekbone Studio account for '+(user.email||'this Google account')+'? This cannot be undone.'))return;
-   if(!confirm('Final confirmation: delete the account, wallet, unused tokens and public shared looks, and request Premium auto-renewal cancellation?'))return;
-   const button=$('deleteAccount');button.disabled=true;status('Verifying your session and processing deletion. Please do not close this page…');
-   try{
-    const [idToken,appCheckResult]=await Promise.all([user.getIdToken(true),getToken(appCheck)]);
-    const response=await fetch('/account/delete',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+idToken,'X-Firebase-AppCheck':appCheckResult.token},body:JSON.stringify({confirmation:'DELETE_MY_ACCOUNT'})});
-    const result=await response.json().catch(()=>({}));
-    if(!response.ok)throw new Error(result.error||'The deletion request could not be completed.');
-    $('signedIn').classList.add('hidden');$('signedOut').classList.add('hidden');
-    status('Your account deletion was completed. Your email address is restricted from re-registration for 90 days. You may now close this page.');
-   }catch(error){button.disabled=false;status('Deletion was not completed: '+(error.message||'Please contact support. If Premium cancellation failed, the account was not deleted.'));}
-  });
- }catch(error){status('The secure deletion page could not start: '+(error.message||'Please contact support.'));}
+import {
+  getAuth,
+  GoogleAuthProvider,
+  onAuthStateChanged,
+  signInWithRedirect,
+  getRedirectResult,
+  signOut,
+  setPersistence,
+  browserLocalPersistence
+} from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
+import {
+  initializeAppCheck,
+  ReCaptchaEnterpriseProvider,
+  getToken
+} from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-app-check.js';
+
+const firebaseConfig = ${configJson};
+const recaptchaSiteKey = ${siteKeyJson};
+const ready = ${ready?'true':'false'};
+
+const $ = id => document.getElementById(id);
+const status = message => {
+  $('status').textContent = message;
+};
+
+if (ready) {
+  try {
+    const app = initializeApp(firebaseConfig);
+    const appCheck = initializeAppCheck(app, {
+      provider: new ReCaptchaEnterpriseProvider(recaptchaSiteKey),
+      isTokenAutoRefreshEnabled: true
+    });
+
+    const auth = getAuth(app);
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account' });
+
+    let authReady = false;
+
+    const renderAuthState = user => {
+      $('signedOut').classList.toggle('hidden', !!user);
+      $('signedIn').classList.toggle('hidden', !user);
+
+      if (user) {
+        $('userEmail').textContent = user.email || 'Google account';
+        status('Google sign-in successful. Check that this is the Cheekbone Studio account.');
+      } else if (authReady) {
+        status('Not signed in. The Google redirect did not complete. Please try again.');
+      }
+    };
+
+    onAuthStateChanged(
+      auth,
+      user => {
+        authReady = true;
+        renderAuthState(user);
+      },
+      error => status('Firebase authentication state error: ' + (error.message || 'Please reload this page.'))
+    );
+
+    status('Checking your Google sign-in session…');
+
+    await setPersistence(auth, browserLocalPersistence);
+
+    try {
+      const redirectResult = await getRedirectResult(auth);
+
+      if (redirectResult?.user) {
+        renderAuthState(redirectResult.user);
+      } else if (auth.currentUser) {
+        renderAuthState(auth.currentUser);
+      }
+    } catch (error) {
+      status('Google sign-in failed: ' + (error.code || '') + ' ' + (error.message || 'Please try again.'));
+    }
+
+    $('signIn').addEventListener('click', async () => {
+      status('Opening Google sign-in…');
+
+      try {
+        await setPersistence(auth, browserLocalPersistence);
+        await signInWithRedirect(auth, provider);
+      } catch (error) {
+        status('Could not start Google sign-in: ' + (error.code || '') + ' ' + (error.message || 'Please try again.'));
+      }
+    });
+
+    $('signOut').addEventListener('click', async () => {
+      await signOut(auth);
+      status('You have been signed out.');
+    });
+
+    $('deleteAccount').addEventListener('click', async () => {
+      const user = auth.currentUser;
+
+      if (!user) {
+        status('Please sign in again.');
+        return;
+      }
+
+      if (!confirm('Permanently delete the Cheekbone Studio account for ' + (user.email || 'this Google account') + '? This cannot be undone.')) return;
+
+      if (!confirm('Final confirmation: delete the account, wallet, unused tokens and public shared looks, and request Premium auto-renewal cancellation?')) return;
+
+      const button = $('deleteAccount');
+      button.disabled = true;
+      status('Verifying your session and processing deletion. Please do not close this page…');
+
+      try {
+        const [idToken, appCheckResult] = await Promise.all([
+          user.getIdToken(true),
+          getToken(appCheck)
+        ]);
+
+        const response = await fetch('/account/delete', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer ' + idToken,
+            'X-Firebase-AppCheck': appCheckResult.token
+          },
+          body: JSON.stringify({ confirmation: 'DELETE_MY_ACCOUNT' })
+        });
+
+        const result = await response.json().catch(() => ({}));
+
+        if (!response.ok) {
+          throw new Error(result.error || 'The deletion request could not be completed.');
+        }
+
+        $('signedIn').classList.add('hidden');
+        $('signedOut').classList.add('hidden');
+
+        status('Your account deletion was completed. Your email address is restricted from re-registration for 90 days. You may now close this page.');
+
+      } catch (error) {
+        button.disabled = false;
+        status('Deletion was not completed: ' + (error.message || 'Please contact support.'));
+      }
+    });
+
+  } catch (error) {
+    status('The secure deletion page could not start: ' + (error.message || 'Please contact support.'));
+  }
 }
 </script></body></html>`;
 }
