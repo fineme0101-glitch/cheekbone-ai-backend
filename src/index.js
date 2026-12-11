@@ -52,16 +52,7 @@ function malaysiaMonthKey() {
 }
 
 function b64url(input) {
-  let bytes;
-  if (typeof input === "string") {
-    bytes = new TextEncoder().encode(input);
-  } else if (input instanceof ArrayBuffer) {
-    bytes = new Uint8Array(input);
-  } else if (ArrayBuffer.isView(input)) {
-    bytes = new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
-  } else {
-    throw new TypeError("Unsupported input for b64url encoding.");
-  }
+  const bytes = typeof input === "string" ? new TextEncoder().encode(input) : input;
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
   return btoa(binary).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
@@ -127,6 +118,22 @@ async function authenticateFirebase(request, env) {
   const uid = data?.users?.[0]?.localId;
   if (!response.ok || !uid) throw new Error("Firebase authentication failed.");
   return uid;
+}
+
+
+async function isGoogleProviderAccount(request, env) {
+  const idToken = (request.headers.get("Authorization") || "").replace(/^Bearer\\s+/, "");
+  if (!idToken || !env.FIREBASE_WEB_API_KEY) return false;
+  const response = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${env.FIREBASE_WEB_API_KEY}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ idToken })
+  });
+  const data = await response.json();
+  const user = data?.users?.[0];
+  if (!response.ok || !user?.localId) return false;
+  return Array.isArray(user.providerUserInfo) &&
+    user.providerUserInfo.some(provider => provider?.providerId === "google.com");
 }
 
 async function getFirebaseAccount(env, request) {
@@ -325,14 +332,7 @@ async function firestoreCommit(env, accessToken, transaction, writes) {
 }
 
 function documentName(env, path) {
-  // Full REST URL: use for fetch() GET/PATCH/DELETE requests.
   return `${firestoreBase(env)}/${path}`;
-}
-
-function firestoreResourceName(env, path) {
-  // Firestore commit writes require a resource name, not an HTTPS URL.
-  if (!env.FIREBASE_PROJECT_ID) throw new Error("FIREBASE_PROJECT_ID is missing.");
-  return `projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents/${path}`;
 }
 
 async function transactWallet(env, accessToken, uid, mutator, extraReads = []) {
@@ -357,7 +357,7 @@ async function transactWallet(env, accessToken, uid, mutator, extraReads = []) {
       if (result?.noWrite) return { wallet, result };
       const walletFields = firestoreFields(wallet);
       const writes = [{
-        update: { name: firestoreResourceName(env, walletPath), fields: walletFields },
+        update: { name: documentName(env, walletPath), fields: walletFields },
         updateMask: { fieldPaths: Object.keys(walletFields) }
       }, ...(result?.writes || [])];
       await firestoreCommit(env, accessToken, transaction, writes);
@@ -377,198 +377,197 @@ function resetMonthly(wallet) {
     wallet.freeMonthlyUsed = 0;
     wallet.premiumMonthlyUsed = 0;
   }
-  return wallet;
-}
-
-function walletView(wallet) {
-  resetMonthly(wallet);
-  const premiumActive = wallet.premiumExpiryMs > Date.now();
-  const monthlyLimit = premiumActive ? PREMIUM_MONTHLY_LIMIT : FREE_MONTHLY_LIMIT;
-  const monthlyUsed = premiumActive ? wallet.premiumMonthlyUsed : wallet.freeMonthlyUsed;
-  const monthlyRemaining = Math.max(0, monthlyLimit - monthlyUsed);
-  return {
-    premiumActive,
-    isPremium: premiumActive,
-    premiumExpiryMs: wallet.premiumExpiryMs,
-    extraTokens: wallet.extraTokens,
-    monthlyLimit,
-    monthlyUsed,
-    monthlyRemaining,
-    monthlyEvaluationsRemaining: monthlyRemaining,
-    monthKey: wallet.monthKey
-  };
 }
 
 async function walletResponse(env, accessToken, uid) {
-  const { wallet } = await transactWallet(env, accessToken, uid, async wallet => {
-    resetMonthly(wallet);
-    return {};
-  });
-  return walletView(wallet);
+  const doc = await firestoreGet(env, accessToken, `users/${uid}/tokenWallet/main`);
+  const wallet = doc ? decodeFields(doc) : {};
+  const premium = Number(wallet.premiumExpiryMs || 0) > Date.now();
+  const monthKey = malaysiaMonthKey();
+  const sameMonth = wallet.monthKey === monthKey;
+  const used = premium ? Number(sameMonth ? wallet.premiumMonthlyUsed || 0 : 0) : Number(sameMonth ? wallet.freeMonthlyUsed || 0 : 0);
+  return {
+    extraTokens: Number(wallet.extraTokens || 0),
+    isPremium: premium,
+    monthlyEvaluationsRemaining: Math.max(0, (premium ? PREMIUM_MONTHLY_LIMIT : FREE_MONTHLY_LIMIT) - used),
+    monthKey
+  };
 }
 
-async function reserveEvaluationCredit(env, accessToken, uid) {
-  const { wallet, result } = await transactWallet(env, accessToken, uid, async wallet => {
-    resetMonthly(wallet);
-    if (wallet.premiumExpiryMs > Date.now() && wallet.premiumMonthlyUsed < PREMIUM_MONTHLY_LIMIT) {
-      wallet.premiumMonthlyUsed++;
-      return { source: "premium" };
-    }
-    if (wallet.freeMonthlyUsed < FREE_MONTHLY_LIMIT) {
-      wallet.freeMonthlyUsed++;
-      return { source: "free" };
-    }
-    if (wallet.extraTokens > 0) {
-      wallet.extraTokens--;
-      return { source: "extra" };
-    }
-    throw new Error("No AI Judge evaluations remaining. Please subscribe or buy extra tokens.");
-  });
-  return { source: result.source, wallet: walletView(wallet) };
+async function verifyPlayProduct(env, accessToken, productId, purchaseToken) {
+  const packageName = env.GOOGLE_PLAY_PACKAGE_NAME;
+  if (!packageName) throw new Error("GOOGLE_PLAY_PACKAGE_NAME is missing.");
+  const url = `https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${encodeURIComponent(packageName)}/purchases/products/${encodeURIComponent(productId)}/tokens/${encodeURIComponent(purchaseToken)}`;
+  const response = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error?.message || "Google Play could not verify this purchase.");
+  if (data.productId !== productId) throw new Error("Google Play product ID does not match the requested item.");
+  if (Number(data.purchaseState) !== 0) throw new Error("Google Play has not marked this purchase as completed.");
+  if (Number(data.quantity || 1) !== 1) throw new Error("Unexpected purchase quantity. Please contact support.");
+  return data;
 }
 
-async function refundEvaluationCredit(env, accessToken, uid, source) {
-  await transactWallet(env, accessToken, uid, async wallet => {
-    if (source === "premium") wallet.premiumMonthlyUsed = Math.max(0, wallet.premiumMonthlyUsed - 1);
-    else if (source === "free") wallet.freeMonthlyUsed = Math.max(0, wallet.freeMonthlyUsed - 1);
-    else if (source === "extra") wallet.extraTokens++;
-    return {};
-  });
+async function consumePlayProduct(env, accessToken, productId, purchaseToken) {
+  const packageName = env.GOOGLE_PLAY_PACKAGE_NAME;
+  const url = `https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${encodeURIComponent(packageName)}/purchases/products/${encodeURIComponent(productId)}/tokens/${encodeURIComponent(purchaseToken)}:consume`;
+  const response = await fetch(url, { method: "POST", headers: { Authorization: `Bearer ${accessToken}` } });
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.error?.message || "Google Play token consumption is pending.");
+  }
+}
+
+async function verifyPremiumSubscription(env, accessToken, purchaseToken) {
+  const packageName = env.GOOGLE_PLAY_PACKAGE_NAME;
+  const url = `https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${encodeURIComponent(packageName)}/purchases/subscriptionsv2/tokens/${encodeURIComponent(purchaseToken)}`;
+  const response = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error?.message || "Google Play could not verify Premium.");
+  const allowedStates = new Set(["SUBSCRIPTION_STATE_ACTIVE", "SUBSCRIPTION_STATE_CANCELED", "SUBSCRIPTION_STATE_IN_GRACE_PERIOD"]);
+  if (!allowedStates.has(data.subscriptionState)) throw new Error("Premium subscription is not in an entitled state.");
+  const item = (data.lineItems || []).find(x => x.productId === PREMIUM_PRODUCT_ID);
+  if (!item || !item.expiryTime) throw new Error("Premium subscription product or expiry was not found.");
+  if (item.offerDetails?.basePlanId && item.offerDetails.basePlanId !== PREMIUM_BASE_PLAN_ID) {
+    throw new Error("Unexpected Premium base plan.");
+  }
+  const expiry = Date.parse(item.expiryTime);
+  if (!Number.isFinite(expiry) || expiry <= Date.now()) throw new Error("Premium subscription is not currently active.");
+  return expiry;
 }
 
 async function handleTokenPurchase(env, accessToken, uid, body) {
-  const token = String(body.purchaseToken || "");
-  if (!token) return json({ error: "Purchase token is required." }, 400);
+  if (body.productId !== EXTRA_PRODUCT_ID || typeof body.purchaseToken !== "string" || body.purchaseToken.length < 20) {
+    return json({ error: "Invalid token purchase details." }, 400);
+  }
+  await verifyPlayProduct(env, accessToken, EXTRA_PRODUCT_ID, body.purchaseToken);
+  const hash = await sha256Hex(body.purchaseToken);
+  const ledgerPath = `playPurchaseTokens/${hash}`;
+  let alreadyProcessed = false;
+  const { wallet } = await transactWallet(env, accessToken, uid, async (current, [ledger]) => {
+    if (ledger) {
+      const previous = decodeFields(ledger);
+      if (previous.ownerUid !== uid || previous.productId !== EXTRA_PRODUCT_ID) throw new Error("This Google Play purchase is already linked to another account.");
+      alreadyProcessed = true;
+      return { noWrite: true };
+    }
+    current.extraTokens += EXTRA_TOKEN_PACK_SIZE;
+    return {
+      writes: [{
+        update: {
+          name: documentName(env, ledgerPath),
+          fields: firestoreFields({ ownerUid: uid, productId: EXTRA_PRODUCT_ID, tokenHash: hash, orderId: String(body.orderId || ""), quantity: EXTRA_TOKEN_PACK_SIZE, createdAt: new Date().toISOString() })
+        },
+        currentDocument: { exists: false }
+      }]
+    };
+  }, [ledgerPath]);
+  // Consume only after the idempotent Firestore credit has committed.
+  let consumePending = false;
+  try { await consumePlayProduct(env, accessToken, EXTRA_PRODUCT_ID, body.purchaseToken); }
+  catch (error) { consumePending = true; }
+  return json({ ok: true, alreadyProcessed, extraTokens: wallet.extraTokens, consumePending });
+}
+
+async function acknowledgePremiumSubscription(env, accessToken, purchaseToken) {
   const packageName = env.GOOGLE_PLAY_PACKAGE_NAME;
-  if (!packageName) throw new Error("GOOGLE_PLAY_PACKAGE_NAME is missing.");
-  const url = `https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${encodeURIComponent(packageName)}/purchases/products/${encodeURIComponent(EXTRA_PRODUCT_ID)}/tokens/${encodeURIComponent(token)}`;
-  const response = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
-  const data = await response.json();
-  if (!response.ok || data.purchaseState !== 0) throw new Error(data.error?.message || "Google Play token purchase is not valid.");
-  const tokenHash = await sha256Hex(token);
-  const ledgerPath = `playPurchaseTokens/${tokenHash}`;
-  const { wallet } = await transactWallet(env, accessToken, uid, async wallet => {
-    const existing = await firestoreGet(env, accessToken, ledgerPath);
-    if (existing) throw new Error("This purchase token has already been used.");
-    wallet.extraTokens += EXTRA_TOKEN_PACK_SIZE;
-    return { writes: [{
-      update: {
-        name: firestoreResourceName(env, ledgerPath),
-        fields: firestoreFields({ ownerUid: uid, productId: EXTRA_PRODUCT_ID, tokenHash, createdAt: Date.now() })
-      }
-    }] };
-  });
-  return json({ ok: true, addedTokens: EXTRA_TOKEN_PACK_SIZE, wallet: walletView(wallet) });
+  const url = `https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${encodeURIComponent(packageName)}/purchases/subscriptions/${encodeURIComponent(PREMIUM_PRODUCT_ID)}/tokens/${encodeURIComponent(purchaseToken)}:acknowledge`;
+  const response = await fetch(url, { method: "POST", headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" }, body: JSON.stringify({}) });
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    // Already acknowledged is harmless; other failures must remain visible for retry.
+    if (!/already acknowledged|already been acknowledged/i.test(data.error?.message || "")) {
+      throw new Error(data.error?.message || "Google Play Premium acknowledgement is pending.");
+    }
+  }
 }
 
 async function handlePremiumVerification(env, accessToken, uid, body) {
-  const token = String(body.purchaseToken || "");
-  if (!token) return json({ error: "Purchase token is required." }, 400);
-  const packageName = env.GOOGLE_PLAY_PACKAGE_NAME;
-  if (!packageName) throw new Error("GOOGLE_PLAY_PACKAGE_NAME is missing.");
-  const url = `https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${encodeURIComponent(packageName)}/purchases/subscriptionsv2/tokens/${encodeURIComponent(token)}`;
-  const response = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error?.message || "Google Play subscription verification failed.");
-  const active = data.subscriptionState === "SUBSCRIPTION_STATE_ACTIVE" || data.subscriptionState === "SUBSCRIPTION_STATE_IN_GRACE_PERIOD";
-  if (!active) throw new Error("Premium subscription is not active.");
-  const line = (data.lineItems || []).find(x => x.productId === PREMIUM_PRODUCT_ID);
-  if (!line) throw new Error("Premium product does not match.");
-  const expiry = Date.parse(line.expiryTime || "");
-  if (!Number.isFinite(expiry) || expiry <= Date.now()) throw new Error("Premium subscription has expired.");
-  const tokenHash = await sha256Hex(token);
-  const ledgerPath = `playSubscriptionTokens/${tokenHash}`;
-  const { wallet } = await transactWallet(env, accessToken, uid, async wallet => {
-    const existing = await firestoreGet(env, accessToken, ledgerPath);
-    if (existing) {
-      const old = decodeFields(existing);
-      if (old.ownerUid !== uid) throw new Error("This subscription token belongs to another account.");
+  if (typeof body.purchaseToken !== "string" || body.purchaseToken.length < 20) return json({ error: "Missing Premium purchase token." }, 400);
+  const expiry = await verifyPremiumSubscription(env, accessToken, body.purchaseToken);
+  const hash = await sha256Hex(body.purchaseToken);
+  const ledgerPath = `playSubscriptionTokens/${hash}`;
+  const { wallet } = await transactWallet(env, accessToken, uid, async (current, [ledger]) => {
+    if (ledger) {
+      const previous = decodeFields(ledger);
+      if (previous.ownerUid !== uid || previous.productId !== PREMIUM_PRODUCT_ID) throw new Error("This Premium purchase is already linked to another account.");
     }
-    wallet.premiumExpiryMs = Math.max(wallet.premiumExpiryMs, expiry);
-    return { writes: [{
-      update: {
-        name: firestoreResourceName(env, ledgerPath),
-        fields: firestoreFields({ ownerUid: uid, productId: PREMIUM_PRODUCT_ID, tokenHash, purchaseToken: token, expiryMs: expiry, updatedAt: Date.now() })
-      }
+    current.premiumExpiryMs = Math.max(current.premiumExpiryMs, expiry);
+    return ledger ? {} : { writes: [{
+      update: { name: documentName(env, ledgerPath), fields: firestoreFields({ ownerUid: uid, productId: PREMIUM_PRODUCT_ID, tokenHash: hash, purchaseToken: body.purchaseToken, createdAt: new Date().toISOString() }) },
+      currentDocument: { exists: false }
     }] };
+  }, [ledgerPath]);
+  await acknowledgePremiumSubscription(env, accessToken, body.purchaseToken);
+  return json({ ok: true, isPremium: true, premiumExpiryMs: wallet.premiumExpiryMs });
+}
+
+async function reserveEvaluationCredit(env, accessToken, uid) {
+  let source = null;
+  const { wallet } = await transactWallet(env, accessToken, uid, async current => {
+    resetMonthly(current);
+    const premium = current.premiumExpiryMs > Date.now();
+    if (premium && current.premiumMonthlyUsed < PREMIUM_MONTHLY_LIMIT) {
+      current.premiumMonthlyUsed += 1;
+      source = "premium";
+    } else if (!premium && current.freeMonthlyUsed < FREE_MONTHLY_LIMIT) {
+      current.freeMonthlyUsed += 1;
+      source = "free";
+    } else if (current.extraTokens > 0) {
+      current.extraTokens -= 1;
+      source = "extra";
+    } else {
+      return { noWrite: true, denied: true };
+    }
+    return {};
   });
-  return json({ ok: true, premiumActive: true, premiumExpiryMs: expiry, wallet: walletView(wallet) });
+  if (!source) throw new Error("No AI Judge evaluations remaining. Buy 3 extra tokens or check your Premium plan.");
+  return { source, wallet };
+}
+
+async function refundEvaluationCredit(env, accessToken, uid, source) {
+  await transactWallet(env, accessToken, uid, async current => {
+    if (source === "premium") current.premiumMonthlyUsed = Math.max(0, current.premiumMonthlyUsed - 1);
+    else if (source === "free") current.freeMonthlyUsed = Math.max(0, current.freeMonthlyUsed - 1);
+    else if (source === "extra") current.extraTokens += 1;
+    return {};
+  });
 }
 
 async function handleJudge(request, env, accessToken, uid, body) {
-  // Android Capacitor plugin sends imageData + prompt. Keep image/theme aliases
-  // for backward compatibility with older clients and test callers.
-  const imageValue = body?.imageData ?? body?.image ?? "";
-  const image = typeof imageValue === "string" ? imageValue.trim() : "";
-  const clientPromptValue = body?.prompt;
-  const clientPrompt = typeof clientPromptValue === "string" ? clientPromptValue.trim() : "";
-  const theme = String(body?.theme || "Everyday Makeup").slice(0, 200);
-  if (!/^data:image\/(png|jpeg|jpg|webp);base64,/i.test(image)) {
-    return json({ error: "A valid makeup image is required. Expected imageData as a base64 data URL." }, 400);
-  }
-  if (image.length > 8000000) return json({ error: "Makeup image is too large." }, 413);
-  if (clientPrompt.length > 6000) return json({ error: "Judging prompt is too long." }, 400);
+  if (!env.OPENAI_API_KEY) return json({ error: "OPENAI_API_KEY is missing." }, 500);
+  const imageData = body?.imageData;
+  const prompt = body?.prompt;
+  if (typeof imageData !== "string" || !/^data:image\/(png|jpeg|jpg|webp);base64,/i.test(imageData)) return json({ error: "Invalid image data." }, 400);
+  if (imageData.length > 8000000) return json({ error: "Image too large." }, 413);
+  if (typeof prompt !== "string" || prompt.length < 20 || prompt.length > 6000) return json({ error: "Invalid judging prompt." }, 400);
+
   const reservation = await reserveEvaluationCredit(env, accessToken, uid);
   try {
-    if (!env.OPENAI_API_KEY) throw new Error("OPENAI_API_KEY secret is missing.");
-    const prompt = `${clientPrompt ? `APP-PROVIDED CLIENT AND CHALLENGE BRIEF:\n${clientPrompt}\n\n` : `Theme: ${theme}\n\n`}You are a strict professional makeup judge for Cheekbone Studio.
-
-Evaluate ONLY makeup visibly applied by the user. Do not reward natural facial beauty, skin quality, facial symmetry, attractiveness, lighting, filters, hairstyle, or the model's natural features.
-
-Scoring maxima: completion 25, theme 20, blending 20, symmetry 15, harmony 10, polish 10. Return integer scores only.
-
-Strict evidence rules:
-- If no clearly visible user-applied makeup is present, set makeupDetected=false and set every score to 0.
-- Bare natural skin, naturally red lips, naturally dark eyebrows, naturally long eyelashes, facial artwork, and lighting are NOT makeup.
-- If only one small makeup area is visible, completion must be very low.
-- Do not assume makeup exists because the theme requests it.
-- Score only what is clearly visible in the supplied image.
-- Compare visible colors, style, placement and finish with the supplied challenge/theme brief.
-- Do not invent makeup products or techniques that cannot be seen.
-- Feedback must contain three concise, specific observations grounded in the image, including at least one improvement suggestion.
-- Return only the required JSON object.`;
-
     const response = await fetch("https://api.openai.com/v1/responses", {
       method: "POST",
-      headers: {
-        Authorization: `Bearer ${env.OPENAI_API_KEY}`,
-        "Content-Type": "application/json"
-      },
+      headers: { Authorization: `Bearer ${env.OPENAI_API_KEY}`, "Content-Type": "application/json" },
       body: JSON.stringify({
-        model: "gpt-4.1-mini",
-        input: [{
-          role: "user",
-          content: [
-            { type: "input_text", text: prompt },
-            { type: "input_image", image_url: image, detail: "high" }
-          ]
-        }],
-        text: {
-          format: {
-            type: "json_schema",
-            name: "makeup_judgement",
-            strict: true,
-            schema: SCHEMA
-          }
-        }
+        model: env.OPENAI_MODEL || "gpt-4.1-mini",
+        store: false,
+        input: [{ role: "user", content: [
+          { type: "input_text", text: prompt + "\nMANDATORY INDEPENDENT CHECK: First decide whether user-applied makeup is visibly present, excluding natural facial beauty, skin, lips, brows, hair and lighting. Set makeupDetected=false if there is no convincing applied makeup. When false, the maximum scores are completion 2, theme 2, blending 2, symmetry 2, harmony 1, polish 1 (10 total). When true, use the full category maxima. Theme score must be based on the supplied theme description, target color mood, keywords and occasion. Never award points for attractiveness or untouched areas. Return the required JSON fields." },
+          { type: "input_image", image_url: imageData, detail: "high" }
+        ] }],
+        text: { format: { type: "json_schema", name: "cheekbone_judgement", strict: true, schema: SCHEMA } }
       })
     });
-
     const data = await response.json();
-    if (!response.ok) throw new Error(data.error?.message || "OpenAI evaluation failed.");
-    const outputText = (data.output || [])
-      .flatMap(item => item.content || [])
-      .find(item => item.type === "output_text")?.text;
-    if (!outputText) throw new Error("OpenAI returned an empty evaluation.");
-    const scores = JSON.parse(outputText);
-
-    for (const key of Object.keys(LIMITS)) {
-      const value = Number(scores[key]);
-      if (!Number.isInteger(value) || value < 0 || value > LIMITS[key]) throw new Error(`Invalid score for ${key}.`);
-      scores[key] = value;
+    if (!response.ok) throw new Error(data.error?.message || "OpenAI request failed.");
+    let resultText = "";
+    for (const item of data.output || []) {
+      if (item.type === "message") for (const part of item.content || []) if (part.type === "output_text") resultText += part.text;
     }
-    if (!scores.makeupDetected) {
-      for (const key of Object.keys(LIMITS)) scores[key] = 0;
+    if (!resultText) throw new Error("No AI result returned.");
+    const scores = JSON.parse(resultText);
+    if (typeof scores.makeupDetected !== "boolean") throw new Error("Missing makeup evidence decision.");
+    const scoreLimits = scores.makeupDetected ? LIMITS : { completion: 2, theme: 2, blending: 2, symmetry: 2, harmony: 1, polish: 1 };
+    for (const [key, max] of Object.entries(scoreLimits)) {
+      if (!Number.isInteger(scores[key]) || scores[key] < 0 || scores[key] > max) throw new Error(`Invalid score: ${key}`);
     }
     if (!Array.isArray(scores.feedback) || scores.feedback.length < 1 || scores.feedback.some(x => typeof x !== "string")) throw new Error("Invalid feedback.");
     const total = Object.keys(LIMITS).reduce((sum, key) => sum + scores[key], 0);
@@ -607,166 +606,43 @@ function accountDeletionPage(env) {
 </section><footer>Cheekbone Studio account deletion · Securely verified with Google and Firebase</footer></main>
 <script type="module">
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js';
-import {
-  getAuth,
-  GoogleAuthProvider,
-  onAuthStateChanged,
-  signInWithPopup,
-  signOut,
-  setPersistence,
-  browserLocalPersistence
-} from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
-import {
-  initializeAppCheck,
-  ReCaptchaEnterpriseProvider,
-  getToken
-} from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-app-check.js';
-
-const firebaseConfig = ${configJson};
-const recaptchaSiteKey = ${siteKeyJson};
-const ready = ${ready?'true':'false'};
-
-const $ = id => document.getElementById(id);
-const status = message => {
-  $('status').textContent = message;
-};
-
-if (ready) {
-  try {
-    const app = initializeApp(firebaseConfig);
-    const appCheck = initializeAppCheck(app, {
-      provider: new ReCaptchaEnterpriseProvider(recaptchaSiteKey),
-      isTokenAutoRefreshEnabled: true
-    });
-
-    const auth = getAuth(app);
-    const provider = new GoogleAuthProvider();
-
-    provider.setCustomParameters({
-      prompt: 'select_account'
-    });
-
-    let authReady = false;
-
-    const renderAuthState = user => {
-      $('signedOut').classList.toggle('hidden', !!user);
-      $('signedIn').classList.toggle('hidden', !user);
-
-      if (user) {
-        $('userEmail').textContent = user.email || 'Google account';
-        status('Google sign-in successful. Check that this is the Cheekbone Studio account.');
-      } else if (authReady) {
-        status('V109: Not signed in. Please use Continue with Google to open the sign-in popup.');
-      }
-    };
-
-    onAuthStateChanged(
-      auth,
-      user => {
-        authReady = true;
-        renderAuthState(user);
-      },
-      error => {
-        status('Firebase authentication state error: ' +
-          (error.code || '') + ' ' + (error.message || 'Please reload this page.'));
-      }
-    );
-
-    status('V109: Google sign-in popup is ready.');
-
-    await setPersistence(auth, browserLocalPersistence);
-
-    if (auth.currentUser) {
-      renderAuthState(auth.currentUser);
-    }
-
-    $('signIn').addEventListener('click', async () => {
-      status('Opening Google sign-in window…');
-      $('signIn').disabled = true;
-
-      try {
-        await setPersistence(auth, browserLocalPersistence);
-        const credential = await signInWithPopup(auth, provider);
-        renderAuthState(credential.user);
-      } catch (error) {
-        const code = error.code || 'unknown';
-        const message = error.message || 'Please try again.';
-        status('Google sign-in failed (' + code + '): ' + message);
-      } finally {
-        $('signIn').disabled = false;
-      }
-    });
-
-    $('signOut').addEventListener('click', async () => {
-      try {
-        await signOut(auth);
-        status('You have been signed out.');
-      } catch (error) {
-        status('Sign-out failed: ' + (error.message || 'Please try again.'));
-      }
-    });
-
-    $('deleteAccount').addEventListener('click', async () => {
-      const user = auth.currentUser;
-
-      if (!user) {
-        status('Please sign in again.');
-        return;
-      }
-
-      if (!confirm(
-        'Permanently delete the Cheekbone Studio account for ' +
-        (user.email || 'this Google account') + '? This cannot be undone.'
-      )) return;
-
-      if (!confirm(
-        'Final confirmation: delete the account, wallet, unused tokens and public shared looks, and request Premium auto-renewal cancellation?'
-      )) return;
-
-      const button = $('deleteAccount');
-      button.disabled = true;
-      status('Verifying your session and processing deletion. Please do not close this page…');
-
-      try {
-        const [idToken, appCheckResult] = await Promise.all([
-          user.getIdToken(true),
-          getToken(appCheck)
-        ]);
-
-        const response = await fetch('/account/delete', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': 'Bearer ' + idToken,
-            'X-Firebase-AppCheck': appCheckResult.token
-          },
-          body: JSON.stringify({
-            confirmation: 'DELETE_MY_ACCOUNT'
-          })
-        });
-
-        const result = await response.json().catch(() => ({}));
-
-        if (!response.ok) {
-          throw new Error(result.error || 'The deletion request could not be completed.');
-        }
-
-        $('signedIn').classList.add('hidden');
-        $('signedOut').classList.add('hidden');
-
-        status('Your account deletion was completed. Your email address is restricted from re-registration for 90 days. You may now close this page.');
-
-      } catch (error) {
-        button.disabled = false;
-        status('Deletion was not completed: ' +
-          (error.message || 'Please contact support.'));
-      }
-    });
-
-  } catch (error) {
-    status('The secure deletion page could not start: ' +
-      (error.message || 'Please contact support.'));
-  }
+import { getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithRedirect, getRedirectResult, signOut } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
+import { initializeAppCheck, ReCaptchaEnterpriseProvider, getToken } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-app-check.js';
+const firebaseConfig=${configJson};
+const recaptchaSiteKey=${siteKeyJson};
+const ready=${ready?'true':'false'};
+const $=id=>document.getElementById(id);
+const status=(message)=>{$('status').textContent=message;};
+if(ready){
+ try{
+  const app=initializeApp(firebaseConfig);
+  const appCheck=initializeAppCheck(app,{provider:new ReCaptchaEnterpriseProvider(recaptchaSiteKey),isTokenAutoRefreshEnabled:true});
+  const auth=getAuth(app);
+  const provider=new GoogleAuthProvider();
+  provider.setCustomParameters({prompt:'select_account'});
+  getRedirectResult(auth).catch(error=>status('Google sign-in failed: '+(error.message||'Please try again.')));
+  onAuthStateChanged(auth,user=>{
+   $('signedOut').classList.toggle('hidden',!!user);
+   $('signedIn').classList.toggle('hidden',!user);
+   if(user)$('userEmail').textContent=user.email||'Google account';
+  });
+  $('signIn').addEventListener('click',async()=>{status('Opening Google sign-in…');try{await signInWithRedirect(auth,provider);}catch(error){status('Could not start Google sign-in: '+(error.message||'Please try again.'));}});
+  $('signOut').addEventListener('click',async()=>{await signOut(auth);status('You have been signed out.');});
+  $('deleteAccount').addEventListener('click',async()=>{
+   const user=auth.currentUser;if(!user){status('Please sign in again.');return;}
+   if(!confirm('Permanently delete the Cheekbone Studio account for '+(user.email||'this Google account')+'? This cannot be undone.'))return;
+   if(!confirm('Final confirmation: delete the account, wallet, unused tokens and public shared looks, and request Premium auto-renewal cancellation?'))return;
+   const button=$('deleteAccount');button.disabled=true;status('Verifying your session and processing deletion. Please do not close this page…');
+   try{
+    const [idToken,appCheckResult]=await Promise.all([user.getIdToken(true),getToken(appCheck)]);
+    const response=await fetch('/account/delete',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+idToken,'X-Firebase-AppCheck':appCheckResult.token},body:JSON.stringify({confirmation:'DELETE_MY_ACCOUNT'})});
+    const result=await response.json().catch(()=>({}));
+    if(!response.ok)throw new Error(result.error||'The deletion request could not be completed.');
+    $('signedIn').classList.add('hidden');$('signedOut').classList.add('hidden');
+    status('Your account deletion was completed. Your email address is restricted from re-registration for 90 days. You may now close this page.');
+   }catch(error){button.disabled=false;status('Deletion was not completed: '+(error.message||'Please contact support. If Premium cancellation failed, the account was not deleted.'));}
+  });
+ }catch(error){status('The secure deletion page could not start: '+(error.message||'Please contact support.'));}
 }
 </script></body></html>`;
 }
@@ -787,6 +663,20 @@ export default {
       const accessToken = await getGoogleAccessToken(env);
       await verifyFirebaseAppCheck(request, env, accessToken);
       const path = new URL(request.url).pathname.replace(/\/$/, "") || "/";
+      const requiresGoogleLogin = ["/judge", "/", "/purchase/verify", "/subscription/verify"].includes(path);
+      const googleSignedIn = await isGoogleProviderAccount(request, env);
+      if (path === "/wallet" && !googleSignedIn) {
+        return json({
+          guest: true,
+          extraTokens: 0,
+          isPremium: false,
+          monthlyEvaluationsRemaining: 0,
+          monthKey: malaysiaMonthKey()
+        });
+      }
+      if (requiresGoogleLogin && !googleSignedIn) {
+        return json({ error: "Log masuk menggunakan akaun Google untuk menggunakan AI Judge atau membeli token." }, 403);
+      }
       if (path === "/account/delete") return await handleAccountDeletion(request, env, accessToken, uid, body);
       if (path === "/account/check-email") return await handleEmailRestrictionCheck(request, env, accessToken);
       if (path === "/wallet") return json(await walletResponse(env, accessToken, uid));
