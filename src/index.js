@@ -52,10 +52,32 @@ function malaysiaMonthKey() {
 }
 
 function b64url(input) {
-  const bytes = typeof input === "string" ? new TextEncoder().encode(input) : input;
+  let bytes;
+
+  if (typeof input === "string") {
+    bytes = new TextEncoder().encode(input);
+  } else if (input instanceof ArrayBuffer) {
+    bytes = new Uint8Array(input);
+  } else if (ArrayBuffer.isView(input)) {
+    bytes = new Uint8Array(
+      input.buffer,
+      input.byteOffset,
+      input.byteLength
+    );
+  } else {
+    throw new TypeError("Unsupported input for b64url encoding.");
+  }
+
   let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
+
+  for (const byte of bytes) {
+    binary += String.fromCharCode(byte);
+  }
+
+  return btoa(binary)
+    .replace(/=/g, "")
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_");
 }
 
 function pemToArrayBuffer(pem) {
