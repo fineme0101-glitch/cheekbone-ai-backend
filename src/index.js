@@ -53,31 +53,18 @@ function malaysiaMonthKey() {
 
 function b64url(input) {
   let bytes;
-
   if (typeof input === "string") {
     bytes = new TextEncoder().encode(input);
   } else if (input instanceof ArrayBuffer) {
     bytes = new Uint8Array(input);
   } else if (ArrayBuffer.isView(input)) {
-    bytes = new Uint8Array(
-      input.buffer,
-      input.byteOffset,
-      input.byteLength
-    );
+    bytes = new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
   } else {
     throw new TypeError("Unsupported input for b64url encoding.");
   }
-
   let binary = "";
-
-  for (const byte of bytes) {
-    binary += String.fromCharCode(byte);
-  }
-
-  return btoa(binary)
-    .replace(/=/g, "")
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_");
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
 }
 
 function pemToArrayBuffer(pem) {
@@ -338,7 +325,14 @@ async function firestoreCommit(env, accessToken, transaction, writes) {
 }
 
 function documentName(env, path) {
+  // Full REST URL: use for fetch() GET/PATCH/DELETE requests.
   return `${firestoreBase(env)}/${path}`;
+}
+
+function firestoreResourceName(env, path) {
+  // Firestore commit writes require a resource name, not an HTTPS URL.
+  if (!env.FIREBASE_PROJECT_ID) throw new Error("FIREBASE_PROJECT_ID is missing.");
+  return `projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents/${path}`;
 }
 
 async function transactWallet(env, accessToken, uid, mutator, extraReads = []) {
@@ -363,7 +357,7 @@ async function transactWallet(env, accessToken, uid, mutator, extraReads = []) {
       if (result?.noWrite) return { wallet, result };
       const walletFields = firestoreFields(wallet);
       const writes = [{
-        update: { name: documentName(env, walletPath), fields: walletFields },
+        update: { name: firestoreResourceName(env, walletPath), fields: walletFields },
         updateMask: { fieldPaths: Object.keys(walletFields) }
       }, ...(result?.writes || [])];
       await firestoreCommit(env, accessToken, transaction, writes);
@@ -456,7 +450,7 @@ async function handleTokenPurchase(env, accessToken, uid, body) {
     wallet.extraTokens += EXTRA_TOKEN_PACK_SIZE;
     return { writes: [{
       update: {
-        name: documentName(env, ledgerPath),
+        name: firestoreResourceName(env, ledgerPath),
         fields: firestoreFields({ ownerUid: uid, productId: EXTRA_PRODUCT_ID, tokenHash, createdAt: Date.now() })
       }
     }] };
@@ -490,7 +484,7 @@ async function handlePremiumVerification(env, accessToken, uid, body) {
     wallet.premiumExpiryMs = Math.max(wallet.premiumExpiryMs, expiry);
     return { writes: [{
       update: {
-        name: documentName(env, ledgerPath),
+        name: firestoreResourceName(env, ledgerPath),
         fields: firestoreFields({ ownerUid: uid, productId: PREMIUM_PRODUCT_ID, tokenHash, purchaseToken: token, expiryMs: expiry, updatedAt: Date.now() })
       }
     }] };
