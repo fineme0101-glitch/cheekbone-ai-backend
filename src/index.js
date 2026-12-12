@@ -570,15 +570,25 @@ async function handleJudge(request, env, accessToken, uid, body) {
   const reservation = await reserveEvaluationCredit(env, accessToken, uid);
   try {
     const comparisonInstructions = [
-      "You are given TWO images of the exact same client portrait from Cheekbone Studio.",
+      "You are an expert makeup judge for Cheekbone Studio. You are given TWO images of the exact same client portrait.",
       "IMAGE 1 is BEFORE: the original portrait with all user-applied makeup pigment layers deliberately removed.",
       "IMAGE 2 is AFTER: the same portrait with the user's applied makeup pigment layers rendered.",
-      "MANDATORY: Compare IMAGE 2 directly against IMAGE 1. Award points ONLY for visible makeup changes added by the user between these images.",
+      "MANDATORY EVIDENCE RULE: Compare IMAGE 2 directly against IMAGE 1. Award points ONLY for convincing, visible makeup changes added by the user between these images.",
       "Do not count anything already present in IMAGE 1: natural facial features, natural lip colour, brows, skin shading, face artwork, hair, lighting, or illustration details are not makeup application.",
       "If IMAGE 2 is identical or nearly identical to IMAGE 1, or if no convincing user-applied makeup pigment is visible in IMAGE 2 relative to IMAGE 1, set makeupDetected=false.",
       "If makeupDetected=false, scores MUST be completion 0-2, theme 0-2, blending 0-2, symmetry 0-2, harmony 0-1, polish 0-1 (maximum total 10). Feedback must explicitly say that no clear applied makeup was detected.",
-      "If makeupDetected=true, evaluate only the visible differences introduced in IMAGE 2, using the requested style and exact category maxima. A few small marks must not receive high completion or polish scores.",
-      "Never infer makeup from the model's attractiveness or from the BEFORE image. Return only the required JSON."
+      "If makeupDetected=true, evaluate only the visible differences introduced in IMAGE 2. Do not infer makeup from attractiveness, natural features, the BEFORE image, or the requested brief alone.",
+      "THEME MATCH — 20 POINTS: Judge how successfully the complete AFTER makeup look communicates and interprets the requested theme, occasion, mood, atmosphere, character, and style. Consider the overall visual impression: the combination of complexion, eyes, cheeks, lips, finish, intensity, and colour relationships. Do NOT treat the requested colours or product descriptions as a rigid checklist. A creative alternative palette, lip colour, or eye style can earn a high Theme Match score when it visibly supports the theme and creates a coherent, convincing interpretation.",
+      "The theme's overall aesthetic is the primary standard for Theme Match. Specific client preferences in the brief (for example winged eyeliner, classic red lips, or a particular glamour level) are secondary supporting requirements. Consider them moderately: a missing requested detail may reduce the score slightly when it meaningfully affects the brief, but it must NOT automatically make an otherwise excellent theme interpretation score poorly.",
+      "Do not confuse literal colour compliance with theme suitability. For example, a rosy, pink, nude, berry, or other alternative lip colour may still suit an intimate evening or glamour theme if the overall look supports the mood. Likewise, a different eyeliner shape may still fit the requested style if the finished eye look communicates the intended aesthetic.",
+      "COLOR HARMONY — 10 POINTS: Judge whether the colours actually visible in the AFTER makeup work together, complement the overall look, and suit the theme's mood and aesthetic. Reward intentional, balanced, cohesive colour choices, including creative alternatives to the exact colours named in the brief. Do NOT deduct heavily just because the user chose a different colour from the requested one. Deduct when the visible colours genuinely clash, look disconnected, or undermine the overall design.",
+      "COMPLETION — 25 POINTS: Judge how fully and intentionally the visible makeup application develops the look. Consider the relevant facial areas and requested style, but do not require every optional detail if the overall design is complete and convincing. A few small marks must not receive a high completion score.",
+      "BLENDING — 20 POINTS: Judge the visible smoothness, transitions, diffusion, and control of applied makeup pigment. Do not penalize a deliberate crisp edge (such as a clean eyeliner wing) merely because it is not blended.",
+      "SYMMETRY & PLACEMENT — 15 POINTS: Judge the placement and balance of the applied makeup where symmetry is relevant to the design. Allow intentional asymmetry when it is clearly part of the style.",
+      "OVERALL POLISH — 10 POINTS: Judge the finished look's refinement, consistency, intentionality, and presentation based only on the makeup changes visible in IMAGE 2.",
+      "Score each category independently and proportionately to its maximum. Do not inflate scores automatically; the score must be supported by visible evidence. However, do not use one missed client preference to unfairly lower several different categories at once.",
+      "FEEDBACK: Give specific, balanced feedback based on the visible AFTER result and the BEFORE/AFTER comparison. Mention genuine strengths first, including successful theme interpretation or creative colour choices. Then give practical improvements. If a requested detail was not followed, explain it as a small brief-compliance opportunity where appropriate; do not describe a theme-suitable alternative as a failure.",
+      "Use the exact category maxima: completion 25, theme 20, blending 20, symmetry 15, harmony 10, polish 10. Return only the required JSON."
     ].join(" ");
 
     const response = await fetch("https://api.openai.com/v1/responses", {
