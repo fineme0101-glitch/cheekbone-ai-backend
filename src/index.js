@@ -6,7 +6,6 @@ const LIMITS = {
   harmony: 10,
   polish: 10
 };
-
 const SCHEMA = {
   type: "object",
   additionalProperties: false,
@@ -22,14 +21,12 @@ const SCHEMA = {
   },
   required: ["makeupDetected", "completion", "theme", "blending", "symmetry", "harmony", "polish", "feedback"]
 };
-
 const EXTRA_PRODUCT_ID = "cheekbone_3_ai_tokens";
 const PREMIUM_PRODUCT_ID = "cheekbone_premium_monthly";
 const PREMIUM_BASE_PLAN_ID = "monthly";
 const PREMIUM_MONTHLY_LIMIT = 10;
 const FREE_MONTHLY_LIMIT = 2;
 const EXTRA_TOKEN_PACK_SIZE = 3;
-
 function corsHeaders() {
   return {
     "Access-Control-Allow-Origin": "*",
@@ -38,22 +35,18 @@ function corsHeaders() {
     "Cache-Control": "no-store"
   };
 }
-
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
     headers: { ...corsHeaders(), "Content-Type": "application/json" }
   });
 }
-
 function malaysiaMonthKey() {
   const d = new Date(Date.now() + 8 * 60 * 60 * 1000);
-  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+  return ${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")};
 }
-
 function b64url(input) {
   let bytes;
-
   if (typeof input === "string") {
     bytes = new TextEncoder().encode(input);
   } else if (input instanceof ArrayBuffer) {
@@ -67,18 +60,15 @@ function b64url(input) {
   } else {
     throw new TypeError("b64url expects a string, ArrayBuffer, typed-array view, or byte array.");
   }
-
   let binary = "";
   for (let i = 0; i < bytes.length; i++) {
     binary += String.fromCharCode(bytes[i]);
   }
-
   return btoa(binary)
     .replace(/=/g, "")
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_");
+    .replace(/+/g, "-")
+    .replace(///g, "_");
 }
-
 function pemToArrayBuffer(pem) {
   const body = pem.replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\s/g, "");
   const binary = atob(body);
@@ -86,17 +76,14 @@ function pemToArrayBuffer(pem) {
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
   return bytes.buffer;
 }
-
 async function sha256Hex(value) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
   return [...new Uint8Array(digest)].map(x => x.toString(16).padStart(2, "0")).join("");
 }
-
 async function getServiceAccount(env) {
   if (!env.FIREBASE_SERVICE_ACCOUNT_JSON) throw new Error("FIREBASE_SERVICE_ACCOUNT_JSON secret is missing.");
   return JSON.parse(env.FIREBASE_SERVICE_ACCOUNT_JSON);
 }
-
 async function getGoogleAccessToken(env) {
   const account = await getServiceAccount(env);
   const now = Math.floor(Date.now() / 1000);
@@ -108,13 +95,13 @@ async function getGoogleAccessToken(env) {
     iat: now,
     exp: now + 3600
   }));
-  const unsigned = `${header}.${claims}`;
+  const unsigned = ${header}.${claims};
   const key = await crypto.subtle.importKey(
     "pkcs8", pemToArrayBuffer(account.private_key),
     { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]
   );
   const signature = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, new TextEncoder().encode(unsigned));
-  const assertion = `${unsigned}.${b64url(signature)}`;
+  const assertion = ${unsigned}.${b64url(signature)};
   const response = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -124,13 +111,12 @@ async function getGoogleAccessToken(env) {
   if (!response.ok || !data.access_token) throw new Error(data.error_description || "Google service authorization failed.");
   return data.access_token;
 }
-
 async function authenticateFirebase(request, env) {
   const authorization = request.headers.get("Authorization") || "";
   const idToken = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
   if (!idToken) throw new Error("Authentication required.");
   if (!env.FIREBASE_WEB_API_KEY) throw new Error("FIREBASE_WEB_API_KEY secret is missing.");
-  const response = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${env.FIREBASE_WEB_API_KEY}`, {
+  const response = await fetch(https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${env.FIREBASE_WEB_API_KEY}, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ idToken })
@@ -140,12 +126,10 @@ async function authenticateFirebase(request, env) {
   if (!response.ok || !uid) throw new Error("Firebase authentication failed.");
   return uid;
 }
-
-
 async function isGoogleProviderAccount(request, env) {
   const idToken = (request.headers.get("Authorization") || "").replace(/^Bearer\s+/, "");
   if (!idToken || !env.FIREBASE_WEB_API_KEY) return false;
-  const response = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${env.FIREBASE_WEB_API_KEY}`, {
+  const response = await fetch(https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${env.FIREBASE_WEB_API_KEY}, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ idToken })
@@ -156,10 +140,9 @@ async function isGoogleProviderAccount(request, env) {
   return Array.isArray(user.providerUserInfo) &&
     user.providerUserInfo.some(provider => provider?.providerId === "google.com");
 }
-
 async function getFirebaseAccount(env, request) {
   const idToken = (request.headers.get("Authorization") || "").replace(/^Bearer\s+/, "");
-  const response = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${env.FIREBASE_WEB_API_KEY}`, {
+  const response = await fetch(https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${env.FIREBASE_WEB_API_KEY}, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ idToken })
   });
   const data = await response.json();
@@ -167,22 +150,19 @@ async function getFirebaseAccount(env, request) {
   if (!response.ok || !user?.localId || !user?.email) throw new Error("Could not verify the Google account email.");
   return user;
 }
-
 async function handleEmailRestrictionCheck(request, env, accessToken) {
   const account = await getFirebaseAccount(env, request);
   const emailHash = await sha256Hex(String(account.email).trim().toLowerCase());
-  const block = await firestoreGet(env, accessToken, `deletedEmailBlocks/${emailHash}`);
+  const block = await firestoreGet(env, accessToken, deletedEmailBlocks/${emailHash});
   const blockedUntilMs = Number(decodeFields(block).blockedUntilMs || 0);
   if (blockedUntilMs > Date.now()) return json({ allowed: false, blockedUntilMs, remainingDays: Math.ceil((blockedUntilMs - Date.now()) / 86400000), error: "This email cannot register a new Cheekbone Studio account until the 90-day deletion restriction expires." }, 403);
   return json({ allowed: true });
 }
-
-
 async function cancelPremiumForDeletion(env, accessToken, uid) {
-  const queryUrl = `${firestoreBase(env)}:runQuery`;
+  const queryUrl = ${firestoreBase(env)}:runQuery;
   const queryResponse = await fetch(queryUrl, {
     method: "POST",
-    headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
+    headers: { Authorization: Bearer ${accessToken}, "Content-Type": "application/json" },
     body: JSON.stringify({ structuredQuery: {
       from: [{ collectionId: "playSubscriptionTokens" }],
       where: { fieldFilter: { field: { fieldPath: "ownerUid" }, op: "EQUAL", value: { stringValue: uid } } },
@@ -199,15 +179,15 @@ async function cancelPremiumForDeletion(env, accessToken, uid) {
     if (!purchaseToken) throw new Error("Premium cancellation is not configured for this account. Contact support before deleting your account.");
     const packageName = env.GOOGLE_PLAY_PACKAGE_NAME;
     if (!packageName) throw new Error("GOOGLE_PLAY_PACKAGE_NAME is missing.");
-    const stateUrl = `https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${encodeURIComponent(packageName)}/purchases/subscriptionsv2/tokens/${encodeURIComponent(purchaseToken)}`;
-    const stateResponse = await fetch(stateUrl, { headers: { Authorization: `Bearer ${accessToken}` } });
+    const stateUrl = https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${encodeURIComponent(packageName)}/purchases/subscriptionsv2/tokens/${encodeURIComponent(purchaseToken)};
+    const stateResponse = await fetch(stateUrl, { headers: { Authorization: Bearer ${accessToken} } });
     const stateData = await stateResponse.json();
     if (!stateResponse.ok) throw new Error(stateData.error?.message || "Could not verify Premium status. Account deletion was paused.");
     const activeStates = new Set(["SUBSCRIPTION_STATE_ACTIVE", "SUBSCRIPTION_STATE_IN_GRACE_PERIOD"]);
     if (activeStates.has(stateData.subscriptionState)) {
-      const cancelUrl = `https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${encodeURIComponent(packageName)}/purchases/subscriptions/${encodeURIComponent(PREMIUM_PRODUCT_ID)}/tokens/${encodeURIComponent(purchaseToken)}:cancel`;
+      const cancelUrl = https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${encodeURIComponent(packageName)}/purchases/subscriptions/${encodeURIComponent(PREMIUM_PRODUCT_ID)}/tokens/${encodeURIComponent(purchaseToken)}:cancel;
       const cancelResponse = await fetch(cancelUrl, {
-        method: "POST", headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" }, body: JSON.stringify({})
+        method: "POST", headers: { Authorization: Bearer ${accessToken}, "Content-Type": "application/json" }, body: JSON.stringify({})
       });
       if (!cancelResponse.ok) {
         const cancelData = await cancelResponse.json().catch(() => ({}));
@@ -215,17 +195,16 @@ async function cancelPremiumForDeletion(env, accessToken, uid) {
       }
     }
     // Remove the purchase-token mapping after Google confirms cancellation or the subscription is already inactive.
-    const deleteLedger = await fetch(doc.name, { method: "DELETE", headers: { Authorization: `Bearer ${accessToken}` } });
+    const deleteLedger = await fetch(doc.name, { method: "DELETE", headers: { Authorization: Bearer ${accessToken} } });
     if (!deleteLedger.ok && deleteLedger.status !== 404) throw new Error("Could not finalize Premium account cleanup.");
   }
 }
-
 async function deleteOwnedPublicLooks(env, accessToken, uid) {
   const base = firestoreBase(env);
   for (const fieldPath of ["ownerId", "userId"]) {
-    const response = await fetch(`${base}:runQuery`, {
+    const response = await fetch(${base}:runQuery, {
       method: "POST",
-      headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
+      headers: { Authorization: Bearer ${accessToken}, "Content-Type": "application/json" },
       body: JSON.stringify({ structuredQuery: {
         from: [{ collectionId: "publicLooks" }],
         where: { fieldFilter: { field: { fieldPath }, op: "EQUAL", value: { stringValue: uid } } },
@@ -236,24 +215,23 @@ async function deleteOwnedPublicLooks(env, accessToken, uid) {
     if (!response.ok) throw new Error(rows.error?.message || "Could not locate shared looks for deletion.");
     for (const row of rows || []) {
       if (!row.document?.name) continue;
-      const del = await fetch(row.document.name, { method: "DELETE", headers: { Authorization: `Bearer ${accessToken}` } });
+      const del = await fetch(row.document.name, { method: "DELETE", headers: { Authorization: Bearer ${accessToken} } });
       if (!del.ok && del.status !== 404) throw new Error("Could not delete one or more shared makeup looks.");
     }
   }
 }
-
 async function handleAccountDeletion(request, env, accessToken, uid, body) {
   if (body.confirmation !== "DELETE_MY_ACCOUNT") return json({ error: "Explicit account deletion confirmation is required." }, 400);
   const account = await getFirebaseAccount(env, request);
   if (account.localId !== uid) return json({ error: "Authenticated account mismatch." }, 403);
   const emailHash = await sha256Hex(String(account.email).trim().toLowerCase());
-  const blockPath = `deletedEmailBlocks/${emailHash}`;
+  const blockPath = deletedEmailBlocks/${emailHash};
   const now = Date.now();
   const until = now + 90 * 24 * 60 * 60 * 1000;
   // Write the anti-abuse tombstone first, so a later failure cannot allow token reuse.
   const blockFields = firestoreFields({ emailHash, blockedUntilMs: until, createdAt: now, reason: "user_requested_account_deletion" });
-  const blockResponse = await fetch(`${firestoreBase(env)}/${blockPath}`, {
-    method: "PATCH", headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" }, body: JSON.stringify({ fields: blockFields })
+  const blockResponse = await fetch(${firestoreBase(env)}/${blockPath}, {
+    method: "PATCH", headers: { Authorization: Bearer ${accessToken}, "Content-Type": "application/json" }, body: JSON.stringify({ fields: blockFields })
   });
   if (!blockResponse.ok) { const err = await blockResponse.json().catch(() => ({})); throw new Error(err.error?.message || "Could not register the 90-day re-registration restriction."); }
   // Cancel auto-renewal before deleting account data. Any failure stops deletion.
@@ -261,49 +239,45 @@ async function handleAccountDeletion(request, env, accessToken, uid, body) {
   // Delete all public community looks owned by this Firebase UID, regardless of monthly reset.
   await deleteOwnedPublicLooks(env, accessToken, uid);
   // Delete known account-owned documents, including the server-side wallet.
-  const paths = [`users/${uid}/tokenWallet/main`, `users/${uid}`];
+  const paths = [users/${uid}/tokenWallet/main, users/${uid}];
   for (const path of paths) {
-    const deleteResponse = await fetch(`${documentName(env, path)}`, { method: "DELETE", headers: { Authorization: `Bearer ${accessToken}` } });
+    const deleteResponse = await fetch(${documentName(env, path)}, { method: "DELETE", headers: { Authorization: Bearer ${accessToken} } });
     if (!deleteResponse.ok && deleteResponse.status !== 404) {
       const err = await deleteResponse.json().catch(() => ({}));
-      throw new Error(err.error?.message || `Could not delete account data (${path}).`);
+      throw new Error(err.error?.message || Could not delete account data (${path}).);
     }
   }
   const idToken = (request.headers.get("Authorization") || "").replace(/^Bearer\s+/, "");
-  const authDelete = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:delete?key=${env.FIREBASE_WEB_API_KEY}`, {
+  const authDelete = await fetch(https://identitytoolkit.googleapis.com/v1/accounts:delete?key=${env.FIREBASE_WEB_API_KEY}, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ idToken })
   });
   const authResult = await authDelete.json().catch(() => ({}));
   if (!authDelete.ok) throw new Error(authResult.error?.message || "Firebase Authentication account deletion failed. The 90-day restriction remains active; contact support to complete deletion.");
   return json({ ok: true, reRegistrationBlockedUntil: until, restrictionDays: 90, message: "Account deleted. Re-registration with this email is restricted for 90 days." });
 }
-
 async function verifyFirebaseAppCheck(request, env, accessToken) {
   const appCheckToken = request.headers.get("X-Firebase-AppCheck") || "";
   if (!appCheckToken) throw new Error("Firebase App Check token is required.");
-  const url = `https://firebaseappcheck.googleapis.com/v1beta/projects/${encodeURIComponent(env.FIREBASE_PROJECT_ID)}:verifyAppCheckToken`;
+  const url = https://firebaseappcheck.googleapis.com/v1beta/projects/${encodeURIComponent(env.FIREBASE_PROJECT_ID)}:verifyAppCheckToken;
   const response = await fetch(url, {
     method: "POST",
-    headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
+    headers: { Authorization: Bearer ${accessToken}, "Content-Type": "application/json" },
     body: JSON.stringify({ appCheckToken })
   });
   if (!response.ok) throw new Error("Firebase App Check verification failed.");
 }
-
 function firestoreBase(env) {
   if (!env.FIREBASE_PROJECT_ID) throw new Error("FIREBASE_PROJECT_ID is missing.");
-  return `https://firestore.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents`;
+  return https://firestore.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents;
 }
-
 async function firestoreGet(env, accessToken, path, transaction) {
-  const url = `${firestoreBase(env)}/${path}${transaction ? `?transaction=${encodeURIComponent(transaction)}` : ""}`;
-  const response = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
+  const url = ${firestoreBase(env)}/${path}${transaction ? ?transaction=${encodeURIComponent(transaction)} : ""};
+  const response = await fetch(url, { headers: { Authorization: Bearer ${accessToken} } });
   if (response.status === 404) return null;
   const data = await response.json();
   if (!response.ok) throw new Error(data.error?.message || "Firestore read failed.");
   return data;
 }
-
 function fieldValue(value) {
   if (typeof value === "string") return { stringValue: value };
   if (typeof value === "boolean") return { booleanValue: value };
@@ -311,11 +285,9 @@ function fieldValue(value) {
   if (typeof value === "number") return { doubleValue: value };
   return { nullValue: null };
 }
-
 function firestoreFields(object) {
   return Object.fromEntries(Object.entries(object).map(([key, value]) => [key, fieldValue(value)]));
 }
-
 function decodeFields(document) {
   const fields = document?.fields || {};
   const out = {};
@@ -329,36 +301,32 @@ function decodeFields(document) {
   }
   return out;
 }
-
 async function firestoreBegin(env, accessToken) {
-  const response = await fetch(`${firestoreBase(env)}:beginTransaction`, {
+  const response = await fetch(${firestoreBase(env)}:beginTransaction, {
     method: "POST",
-    headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
+    headers: { Authorization: Bearer ${accessToken}, "Content-Type": "application/json" },
     body: JSON.stringify({ options: { readWrite: {} } })
   });
   const data = await response.json();
   if (!response.ok || !data.transaction) throw new Error(data.error?.message || "Could not start Firestore transaction.");
   return data.transaction;
 }
-
 async function firestoreCommit(env, accessToken, transaction, writes) {
-  const response = await fetch(`${firestoreBase(env)}:commit`, {
+  const response = await fetch(${firestoreBase(env)}:commit, {
     method: "POST",
-    headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
+    headers: { Authorization: Bearer ${accessToken}, "Content-Type": "application/json" },
     body: JSON.stringify({ transaction, writes })
   });
   const data = await response.json();
   if (!response.ok) throw new Error(data.error?.message || "Firestore transaction failed.");
   return data;
 }
-
 function documentName(env, path) {
   if (!env.FIREBASE_PROJECT_ID) throw new Error("FIREBASE_PROJECT_ID is missing.");
-  return `projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents/${path}`;
+  return projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents/${path};
 }
-
 async function transactWallet(env, accessToken, uid, mutator, extraReads = []) {
-  const walletPath = `users/${uid}/tokenWallet/main`;
+  const walletPath = users/${uid}/tokenWallet/main;
   for (let attempt = 0; attempt < 3; attempt++) {
     const transaction = await firestoreBegin(env, accessToken);
     try {
@@ -391,7 +359,6 @@ async function transactWallet(env, accessToken, uid, mutator, extraReads = []) {
   }
   throw new Error("Wallet transaction could not be completed.");
 }
-
 function resetMonthly(wallet) {
   const month = malaysiaMonthKey();
   if (wallet.monthKey !== month) {
@@ -400,9 +367,8 @@ function resetMonthly(wallet) {
     wallet.premiumMonthlyUsed = 0;
   }
 }
-
 async function walletResponse(env, accessToken, uid) {
-  const doc = await firestoreGet(env, accessToken, `users/${uid}/tokenWallet/main`);
+  const doc = await firestoreGet(env, accessToken, users/${uid}/tokenWallet/main);
   const wallet = doc ? decodeFields(doc) : {};
   const premium = Number(wallet.premiumExpiryMs || 0) > Date.now();
   const monthKey = malaysiaMonthKey();
@@ -415,12 +381,11 @@ async function walletResponse(env, accessToken, uid) {
     monthKey
   };
 }
-
 async function verifyPlayProduct(env, accessToken, productId, purchaseToken) {
   const packageName = env.GOOGLE_PLAY_PACKAGE_NAME;
   if (!packageName) throw new Error("GOOGLE_PLAY_PACKAGE_NAME is missing.");
-  const url = `https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${encodeURIComponent(packageName)}/purchases/products/${encodeURIComponent(productId)}/tokens/${encodeURIComponent(purchaseToken)}`;
-  const response = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
+  const url = https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${encodeURIComponent(packageName)}/purchases/products/${encodeURIComponent(productId)}/tokens/${encodeURIComponent(purchaseToken)};
+  const response = await fetch(url, { headers: { Authorization: Bearer ${accessToken} } });
   const data = await response.json();
   if (!response.ok) throw new Error(data.error?.message || "Google Play could not verify this purchase.");
   if (data.productId !== productId) throw new Error("Google Play product ID does not match the requested item.");
@@ -428,21 +393,19 @@ async function verifyPlayProduct(env, accessToken, productId, purchaseToken) {
   if (Number(data.quantity || 1) !== 1) throw new Error("Unexpected purchase quantity. Please contact support.");
   return data;
 }
-
 async function consumePlayProduct(env, accessToken, productId, purchaseToken) {
   const packageName = env.GOOGLE_PLAY_PACKAGE_NAME;
-  const url = `https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${encodeURIComponent(packageName)}/purchases/products/${encodeURIComponent(productId)}/tokens/${encodeURIComponent(purchaseToken)}:consume`;
-  const response = await fetch(url, { method: "POST", headers: { Authorization: `Bearer ${accessToken}` } });
+  const url = https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${encodeURIComponent(packageName)}/purchases/products/${encodeURIComponent(productId)}/tokens/${encodeURIComponent(purchaseToken)}:consume;
+  const response = await fetch(url, { method: "POST", headers: { Authorization: Bearer ${accessToken} } });
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
     throw new Error(data.error?.message || "Google Play token consumption is pending.");
   }
 }
-
 async function verifyPremiumSubscription(env, accessToken, purchaseToken) {
   const packageName = env.GOOGLE_PLAY_PACKAGE_NAME;
-  const url = `https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${encodeURIComponent(packageName)}/purchases/subscriptionsv2/tokens/${encodeURIComponent(purchaseToken)}`;
-  const response = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
+  const url = https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${encodeURIComponent(packageName)}/purchases/subscriptionsv2/tokens/${encodeURIComponent(purchaseToken)};
+  const response = await fetch(url, { headers: { Authorization: Bearer ${accessToken} } });
   const data = await response.json();
   if (!response.ok) throw new Error(data.error?.message || "Google Play could not verify Premium.");
   const allowedStates = new Set(["SUBSCRIPTION_STATE_ACTIVE", "SUBSCRIPTION_STATE_CANCELED", "SUBSCRIPTION_STATE_IN_GRACE_PERIOD"]);
@@ -456,14 +419,13 @@ async function verifyPremiumSubscription(env, accessToken, purchaseToken) {
   if (!Number.isFinite(expiry) || expiry <= Date.now()) throw new Error("Premium subscription is not currently active.");
   return expiry;
 }
-
 async function handleTokenPurchase(env, accessToken, uid, body) {
   if (body.productId !== EXTRA_PRODUCT_ID || typeof body.purchaseToken !== "string" || body.purchaseToken.length < 20) {
     return json({ error: "Invalid token purchase details." }, 400);
   }
   await verifyPlayProduct(env, accessToken, EXTRA_PRODUCT_ID, body.purchaseToken);
   const hash = await sha256Hex(body.purchaseToken);
-  const ledgerPath = `playPurchaseTokens/${hash}`;
+  const ledgerPath = playPurchaseTokens/${hash};
   let alreadyProcessed = false;
   const { wallet } = await transactWallet(env, accessToken, uid, async (current, [ledger]) => {
     if (ledger) {
@@ -489,11 +451,10 @@ async function handleTokenPurchase(env, accessToken, uid, body) {
   catch (error) { consumePending = true; }
   return json({ ok: true, alreadyProcessed, extraTokens: wallet.extraTokens, consumePending });
 }
-
 async function acknowledgePremiumSubscription(env, accessToken, purchaseToken) {
   const packageName = env.GOOGLE_PLAY_PACKAGE_NAME;
-  const url = `https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${encodeURIComponent(packageName)}/purchases/subscriptions/${encodeURIComponent(PREMIUM_PRODUCT_ID)}/tokens/${encodeURIComponent(purchaseToken)}:acknowledge`;
-  const response = await fetch(url, { method: "POST", headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" }, body: JSON.stringify({}) });
+  const url = https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${encodeURIComponent(packageName)}/purchases/subscriptions/${encodeURIComponent(PREMIUM_PRODUCT_ID)}/tokens/${encodeURIComponent(purchaseToken)}:acknowledge;
+  const response = await fetch(url, { method: "POST", headers: { Authorization: Bearer ${accessToken}, "Content-Type": "application/json" }, body: JSON.stringify({}) });
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
     // Already acknowledged is harmless; other failures must remain visible for retry.
@@ -502,12 +463,11 @@ async function acknowledgePremiumSubscription(env, accessToken, purchaseToken) {
     }
   }
 }
-
 async function handlePremiumVerification(env, accessToken, uid, body) {
   if (typeof body.purchaseToken !== "string" || body.purchaseToken.length < 20) return json({ error: "Missing Premium purchase token." }, 400);
   const expiry = await verifyPremiumSubscription(env, accessToken, body.purchaseToken);
   const hash = await sha256Hex(body.purchaseToken);
-  const ledgerPath = `playSubscriptionTokens/${hash}`;
+  const ledgerPath = playSubscriptionTokens/${hash};
   const { wallet } = await transactWallet(env, accessToken, uid, async (current, [ledger]) => {
     if (ledger) {
       const previous = decodeFields(ledger);
@@ -522,7 +482,6 @@ async function handlePremiumVerification(env, accessToken, uid, body) {
   await acknowledgePremiumSubscription(env, accessToken, body.purchaseToken);
   return json({ ok: true, isPremium: true, premiumExpiryMs: wallet.premiumExpiryMs });
 }
-
 async function reserveEvaluationCredit(env, accessToken, uid) {
   let source = null;
   const { wallet } = await transactWallet(env, accessToken, uid, async current => {
@@ -545,7 +504,6 @@ async function reserveEvaluationCredit(env, accessToken, uid) {
   if (!source) throw new Error("No AI Judge evaluations remaining. Buy 3 extra tokens or check your Premium plan.");
   return { source, wallet };
 }
-
 async function refundEvaluationCredit(env, accessToken, uid, source) {
   await transactWallet(env, accessToken, uid, async current => {
     if (source === "premium") current.premiumMonthlyUsed = Math.max(0, current.premiumMonthlyUsed - 1);
@@ -554,196 +512,98 @@ async function refundEvaluationCredit(env, accessToken, uid, source) {
     return {};
   });
 }
-
 async function handleJudge(request, env, accessToken, uid, body) {
-  if (!env.OPENAI_API_KEY) {
-    return json({ error: "OPENAI_API_KEY secret is missing." }, 500);
-  }
-
-  const image = body?.image;
-  const theme = String(body?.theme || "Everyday Makeup");
-
-  const validImage = value =>
-    typeof value === "string" &&
-    /^data:image\/(png|jpeg|jpg|webp);base64,/i.test(value);
-
-  if (!validImage(image)) {
-    return json({ error: "A valid makeup image is required." }, 400);
-  }
-
-  if (image.length > 8000000) {
-    return json({ error: "Makeup image is too large." }, 413);
-  }
-
+  if (!env.OPENAI_API_KEY) return json({ error: "OPENAI_API_KEY is missing." }, 500);
+  const beforeImageData = body?.beforeImageData;
+  const imageData = body?.imageData;
+  const prompt = body?.prompt;
+  const validImage = value => typeof value === "string" && /^data:image/(png|jpeg|jpg|webp);base64,/i.test(value);
+  if (!validImage(beforeImageData)) return json({ error: "Invalid BEFORE image data." }, 400);
+  if (!validImage(imageData)) return json({ error: "Invalid AFTER image data." }, 400);
+  if (beforeImageData.length > 8000000 || imageData.length > 8000000) return json({ error: "Before/after image too large." }, 413);
+  if (typeof prompt !== "string" || prompt.length < 20 || prompt.length > 6000) return json({ error: "Invalid judging prompt." }, 400);
   const reservation = await reserveEvaluationCredit(env, accessToken, uid);
-
   try {
-    const prompt = [
-      "You are an expert professional makeup judge for Cheekbone Studio.",
-      "Evaluate ONLY makeup that is clearly visible in the supplied image and appears to have been applied by the user.",
-      "Do not reward natural facial beauty, attractiveness, facial symmetry, natural skin quality, lighting, filters, or the model's natural features.",
-      `REQUESTED THEME: ${theme}`,
-      "MAKEUP EVIDENCE RULE:",
-      "If no convincing user-applied makeup pigment is clearly visible, set makeupDetected=false.",
-      "Bare natural skin, naturally red lips, naturally dark eyebrows, natural eyelashes, face artwork, and illustration details are NOT makeup.",
-      "Do not assume makeup exists just because the requested theme asks for it.",
-      "If makeupDetected=false, every score MUST be exactly zero.",
-      "If makeupDetected=true, score only the makeup that is actually visible. Do not invent products, techniques, or application areas.",
-      "COMPLETION — 25 POINTS: Judge how fully and intentionally the visible makeup develops the look. A few small marks must not receive a high score.",
-      "THEME MATCH — 20 POINTS: Judge how successfully the overall makeup communicates the requested theme, occasion, mood, atmosphere, character, and style.",
-      "The overall aesthetic is the primary standard. Do not treat every requested colour or product as a rigid checklist.",
-      "Creative alternative palettes, lip colours, or eye styles may receive high scores when they visibly support the theme and create a coherent look.",
-      "A missing requested detail may reduce the score slightly when it meaningfully affects the brief, but must not automatically make an otherwise excellent interpretation score poorly.",
-      "BLENDING — 20 POINTS: Judge smoothness, transitions, diffusion, and control of applied makeup pigment. Do not penalize deliberate crisp edges such as eyeliner wings merely because they are not blended.",
-      "SYMMETRY & PLACEMENT — 15 POINTS: Judge the placement and balance of applied makeup where symmetry is relevant. Allow intentional asymmetry when it is clearly part of the design.",
-      "COLOR HARMONY — 10 POINTS: Judge whether the visible makeup colours work together, complement the overall look, and suit the theme. Reward intentional and cohesive creative alternatives. Deduct when colours genuinely clash or undermine the design, not merely because they differ from requested colours.",
-      "OVERALL POLISH — 10 POINTS: Judge refinement, consistency, intentionality, and presentation based only on visible makeup.",
-      "Score every category independently and proportionately to its maximum.",
-      "Do not inflate scores automatically. Every score must be supported by visible evidence.",
-      "FEEDBACK: Give specific, balanced feedback. Mention genuine strengths first, then practical improvements. Do not describe a theme-suitable alternative colour as a failure.",
-      "If makeupDetected=false, feedback must explicitly explain that no clear applied makeup was detected.",
-      "Return integer scores only and follow the required JSON schema exactly."
+    const comparisonInstructions = [
+      "You are given TWO images of the exact same client portrait from Cheekbone Studio.",
+      "IMAGE 1 is BEFORE: the original portrait with all user-applied makeup pigment layers deliberately removed.",
+      "IMAGE 2 is AFTER: the same portrait with the user's applied makeup pigment layers rendered.",
+      "MANDATORY: Compare IMAGE 2 directly against IMAGE 1. Award points ONLY for visible makeup changes added by the user between these images.",
+      "Do not count anything already present in IMAGE 1: natural facial features, natural lip colour, brows, skin shading, face artwork, hair, lighting, or illustration details are not makeup application.",
+      "If IMAGE 2 is identical or nearly identical to IMAGE 1, or if no convincing user-applied makeup pigment is visible in IMAGE 2 relative to IMAGE 1, set makeupDetected=false.",
+      "If makeupDetected=false, scores MUST be completion 0-2, theme 0-2, blending 0-2, symmetry 0-2, harmony 0-1, polish 0-1 (maximum total 10). Feedback must explicitly say that no clear applied makeup was detected.",
+      "If makeupDetected=true, evaluate only the visible differences introduced in IMAGE 2, using the requested style and exact category maxima. A few small marks must not receive high completion or polish scores.",
+      "Never infer makeup from the model's attractiveness or from the BEFORE image. Return only the required JSON."
     ].join(" ");
-
-    const response = await fetch("https://api.openai.com/v1/responses", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${env.OPENAI_API_KEY}`,
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify({
-        model: env.OPENAI_MODEL || "gpt-4.1-mini",
-        store: false,
-        input: [{
-          role: "user",
-          content: [
-            { type: "input_text", text: prompt },
-            { type: "input_image", image_url: image, detail: "high" }
-          ]
-        }],
-        text: {
-          format: {
-            type: "json_schema",
-            name: "makeup_judgement",
-            strict: true,
-            schema: SCHEMA
-          }
-        }
-      })
-    });
-
-    const data = await response.json();
-
-    if (!response.ok) {
-      throw new Error(data.error?.message || "OpenAI evaluation failed.");
-    }
-
-    let outputText = "";
-
-    for (const item of data.output || []) {
-      if (item.type === "message") {
-        for (const part of item.content || []) {
-          if (part.type === "output_text") {
-            outputText += part.text;
-          }
-        }
-      }
-    }
-
-    if (!outputText) {
-      throw new Error("OpenAI returned an empty evaluation.");
-    }
-
-    const scores = JSON.parse(outputText);
-
-    if (typeof scores.makeupDetected !== "boolean") {
-      throw new Error("Missing makeup evidence decision.");
-    }
-
-    if (!Array.isArray(scores.feedback) ||
-        scores.feedback.length < 1 ||
-        scores.feedback.some(x => typeof x !== "string")) {
-      throw new Error("Invalid feedback.");
-    }
-
-    if (scores.makeupDetected === false) {
-      for (const key of Object.keys(LIMITS)) {
-        scores[key] = 0;
-      }
-
-      const noMakeupMessage =
-        "Tiada solekan yang jelas dikesan dalam gambar yang dinilai.";
-
-      if (!scores.feedback.some(message =>
-        /no clear.*makeup|no.*makeup.*detected|tiada solekan/i.test(message)
-      )) {
-        scores.feedback.unshift(noMakeupMessage);
-      }
-    } else {
-      for (const [key, max] of Object.entries(LIMITS)) {
-        if (!Number.isInteger(scores[key]) ||
-            scores[key] < 0 ||
-            scores[key] > max) {
-          throw new Error(`Invalid score: ${key}`);
-        }
-      }
-    }
-
-    const total = Object.keys(LIMITS).reduce(
-      (sum, key) => sum + scores[key],
-      0
-    );
-
-    return json({
-      resultText: JSON.stringify({
-        ...scores,
-        total
-      })
-    });
+const response = await fetch("https://api.openai.com/v1/responses", {
+  method: "POST",
+  headers: { Authorization: `Bearer ${env.OPENAI_API_KEY}`, "Content-Type": "application/json" },
+  body: JSON.stringify({
+    model: env.OPENAI_MODEL || "gpt-4.1-mini",
+    store: false,
+    input: [{ role: "user", content: [
+      { type: "input_text", text: comparisonInstructions + "\n\nCLIENT/THEME JUDGING BRIEF:\n" + prompt },
+      { type: "input_text", text: "IMAGE 1 — BEFORE (original portrait, no user makeup):" },
+      { type: "input_image", image_url: beforeImageData, detail: "high" },
+      { type: "input_text", text: "IMAGE 2 — AFTER (portrait after user makeup application):" },
+      { type: "input_image", image_url: imageData, detail: "high" }
+    ] }],
+    text: { format: { type: "json_schema", name: "cheekbone_judgement", strict: true, schema: SCHEMA } }
+  })
+});
+const data = await response.json();
+if (!response.ok) throw new Error(data.error?.message || "OpenAI request failed.");
+let resultText = "";
+for (const item of data.output || []) {
+  if (item.type === "message") for (const part of item.content || []) if (part.type === "output_text") resultText += part.text;
+}
+if (!resultText) throw new Error("No AI result returned.");
+const scores = JSON.parse(resultText);
+if (typeof scores.makeupDetected !== "boolean") throw new Error("Missing makeup evidence decision.");
+const scoreLimits = scores.makeupDetected ? LIMITS : { completion: 2, theme: 2, blending: 2, symmetry: 2, harmony: 1, polish: 1 };
+for (const [key, max] of Object.entries(scoreLimits)) {
+  if (!Number.isInteger(scores[key]) || scores[key] < 0 || scores[key] > max) throw new Error(`Invalid score: ${key}`);
+}
+if (!Array.isArray(scores.feedback) || scores.feedback.length < 1 || scores.feedback.some(x => typeof x !== "string")) throw new Error("Invalid feedback.");
+const total = Object.keys(LIMITS).reduce((sum, key) => sum + scores[key], 0);
+return json({ resultText: JSON.stringify({ ...scores, total }) });
 
   } catch (error) {
-    try {
-      await refundEvaluationCredit(
-        env,
-        accessToken,
-        uid,
-        reservation.source
-      );
-    } catch (refundError) {
-      console.error("AI Judge token refund failed:", refundError);
-    }
-
-    return json({
-      error: error.message || "Evaluation failed. Token refund was attempted."
-    }, 502);
+    try { await refundEvaluationCredit(env, accessToken, uid, reservation.source); }
+    catch (refundError) { console.error("AI Judge token refund failed:", refundError); }
+    return json({ error: error.message || "Evaluation failed. Token refund was attempted." }, 502);
   }
 }
-
 function accountDeletionPage(env) {
   const projectId = String(env.FIREBASE_PROJECT_ID || "cheekbone-studio");
   const config = {
     apiKey: String(env.FIREBASE_WEB_API_KEY || ""),
-    authDomain: `${projectId}.firebaseapp.com`,
+    authDomain: ${projectId}.firebaseapp.com,
     projectId,
     appId: String(env.FIREBASE_WEB_APP_ID || "")
   };
   const appCheckSiteKey = String(env.FIREBASE_APPCHECK_SITE_KEY || "");
   const ready = Boolean(config.apiKey && config.appId && appCheckSiteKey);
-  const configJson = JSON.stringify(config).replace(/</g, "\\u003c");
-  const siteKeyJson = JSON.stringify(appCheckSiteKey).replace(/</g, "\\u003c");
-  return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Cheekbone Studio — Delete Account</title>
-<style>
+  const configJson = JSON.stringify(config).replace(/</g, "\u003c");
+  const siteKeyJson = JSON.stringify(appCheckSiteKey).replace(/</g, "\u003c");
+  return `
 :root{color-scheme:light;--ink:#30232a;--muted:#756873;--line:#eadfe5;--pink:#a83e70;--soft:#fff5f9}*{box-sizing:border-box}body{margin:0;background:#fff8fb;color:var(--ink);font:16px/1.55 system-ui,-apple-system,Segoe UI,sans-serif}.wrap{max-width:680px;margin:36px auto;padding:0 18px}.panel{background:white;border:1px solid var(--line);border-radius:20px;padding:28px;box-shadow:0 12px 36px #54233a0d}h1{font-size:27px;line-height:1.2;margin:0 0 10px}.sub{color:var(--muted);margin:0 0 22px}.notice{background:var(--soft);border:1px solid #f1dce6;border-radius:12px;padding:14px;margin:18px 0}.notice strong{display:block;margin-bottom:4px}ul{padding-left:22px}li{margin:7px 0}.btn{border:0;border-radius:11px;padding:13px 18px;font-weight:650;font-size:15px;cursor:pointer;width:100%;margin-top:12px}.primary{background:var(--pink);color:white}.danger{background:#9d263b;color:white}.secondary{background:#f3edf1;color:var(--ink)}.btn:disabled{opacity:.5;cursor:not-allowed}.status{margin-top:14px;min-height:24px;color:var(--muted);overflow-wrap:anywhere}.email{font-weight:650;overflow-wrap:anywhere}.hidden{display:none}.small{font-size:13px;color:var(--muted)}footer{margin:18px 4px;color:var(--muted);font-size:12px;text-align:center}button:focus-visible{outline:3px solid #e4a6c4;outline-offset:2px}
-</style></head><body><main class="wrap"><section class="panel"><h1>Delete your Cheekbone Studio account</h1><p class="sub">You can request account deletion here even if the app is no longer installed on your device.</p>
-<div class="notice"><strong>What will be deleted</strong><ul><li>Your Firebase sign-in account and account profile.</li><li>Your AI Judge wallet and unused token balance.</li><li>Makeup looks you shared publicly in Community Hub.</li><li>Your Premium access will end and an active subscription's auto-renewal cancellation will be requested.</li></ul></div>
-<p><strong>Before you continue:</strong> deleting your account does not automatically refund previous payments or transfer unused tokens. The same email address will be restricted from creating another account for 90 days.</p>
-<div id="setupWarning" class="notice ${ready?'hidden':''}"><strong>Deletion page setup is not finished</strong><span>This page needs the Firebase Web App ID and reCAPTCHA Enterprise App Check key to be configured by the developer. Account deletion is not available through this page yet.</span></div>
-<div id="signedOut" class="${ready?'':'hidden'}"><p>Sign in with the Google account used for Cheekbone Studio. This verifies that you own the account being deleted.</p><button id="signIn" class="btn primary" ${ready?'':'disabled'}>Continue with Google</button></div>
-<div id="signedIn" class="hidden"><p>Signed in as <span id="userEmail" class="email"></span></p><p class="small">Make sure this is the correct Cheekbone Studio account.</p><button id="deleteAccount" class="btn danger">Permanently delete my account</button><button id="signOut" class="btn secondary">Sign out</button></div>
-<p id="status" class="status" role="status" aria-live="polite"></p>
-</section><footer>Cheekbone Studio account deletion · Securely verified with Google and Firebase</footer></main>
-<script type="module">
+Cheekbone Studio — Delete Account
+Delete your Cheekbone Studio account
+You can request account deletion here even if the app is no longer installed on your device.
+What will be deleted
+Your Firebase sign-in account and account profile.
+Your AI Judge wallet and unused token balance.
+Makeup looks you shared publicly in Community Hub.
+Your Premium access will end and an active subscription's auto-renewal cancellation will be requested.
+Before you continue: deleting your account does not automatically refund previous payments or transfer unused tokens. The same email address will be restricted from creating another account for 90 days.
+Deletion page setup is not finishedThis page needs the Firebase Web App ID and reCAPTCHA Enterprise App Check key to be configured by the developer. Account deletion is not available through this page yet.
+Sign in with the Google account used for Cheekbone Studio. This verifies that you own the account being deleted.
+Continue with Google
+Signed in as 
+Make sure this is the correct Cheekbone Studio account.
+Permanently delete my accountSign out
+Cheekbone Studio account deletion · Securely verified with Google and Firebase
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js';
 import { getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithRedirect, getRedirectResult, signOut } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
 import { initializeAppCheck, ReCaptchaEnterpriseProvider, getToken } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-app-check.js';
@@ -783,13 +643,14 @@ if(ready){
   });
  }catch(error){status('The secure deletion page could not start: '+(error.message||'Please contact support.'));}
 }
-</script></body></html>`;
+`;
 }
+
 
 export default {
   async fetch(request, env) {
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders() });
-    const requestPath = new URL(request.url).pathname.replace(/\/$/, "") || "/";
+    const requestPath = new URL(request.url).pathname.replace(//$/, "") || "/";
     if (request.method === "GET" && requestPath === "/account-deletion") {
       return new Response(accountDeletionPage(env), { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "strict-origin-when-cross-origin" } });
     }
@@ -801,7 +662,7 @@ export default {
       const uid = await authenticateFirebase(request, env);
       const accessToken = await getGoogleAccessToken(env);
       await verifyFirebaseAppCheck(request, env, accessToken);
-      const path = new URL(request.url).pathname.replace(/\/$/, "") || "/";
+      const path = new URL(request.url).pathname.replace(//$/, "") || "/";
       const requiresGoogleLogin = ["/judge", "/", "/purchase/verify", "/subscription/verify"].includes(path);
       const googleSignedIn = await isGoogleProviderAccount(request, env);
       if (path === "/wallet" && !googleSignedIn) {
