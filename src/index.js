@@ -557,66 +557,166 @@ async function refundEvaluationCredit(env, accessToken, uid, source) {
 
 async function handleJudge(request, env, accessToken, uid, body) {
   if (!env.OPENAI_API_KEY) return json({ error: "OPENAI_API_KEY is missing." }, 500);
+
   const beforeImageData = body?.beforeImageData;
   const imageData = body?.imageData;
   const prompt = body?.prompt;
 
-  const validImage = value => typeof value === "string" && /^data:image\/(png|jpeg|jpg|webp);base64,/i.test(value);
-  if (!validImage(beforeImageData)) return json({ error: "Invalid BEFORE image data." }, 400);
-  if (!validImage(imageData)) return json({ error: "Invalid AFTER image data." }, 400);
-  if (beforeImageData.length > 8000000 || imageData.length > 8000000) return json({ error: "Before/after image too large." }, 413);
-  if (typeof prompt !== "string" || prompt.length < 20 || prompt.length > 6000) return json({ error: "Invalid judging prompt." }, 400);
+  const validImage = value =>
+    typeof value === "string" &&
+    /^data:image\/(png|jpeg|jpg|webp);base64,/i.test(value);
+
+  if (!validImage(beforeImageData)) {
+    return json({ error: "Invalid BEFORE image data." }, 400);
+  }
+  if (!validImage(imageData)) {
+    return json({ error: "Invalid AFTER image data." }, 400);
+  }
+  if (beforeImageData.length > 8000000 || imageData.length > 8000000) {
+    return json({ error: "Before/after image too large." }, 413);
+  }
+  if (typeof prompt !== "string" || prompt.trim().length < 20 || prompt.length > 6000) {
+    return json({ error: "Invalid judging prompt." }, 400);
+  }
 
   const reservation = await reserveEvaluationCredit(env, accessToken, uid);
+
   try {
-    const comparisonInstructions = [
-      "You are given TWO images of the exact same client portrait from Cheekbone Studio.",
-      "IMAGE 1 is BEFORE: the original portrait with all user-applied makeup pigment layers deliberately removed.",
-      "IMAGE 2 is AFTER: the same portrait with the user's applied makeup pigment layers rendered.",
-      "MANDATORY: Compare IMAGE 2 directly against IMAGE 1. Award points ONLY for visible makeup changes added by the user between these images.",
-      "Do not count anything already present in IMAGE 1: natural facial features, natural lip colour, brows, skin shading, face artwork, hair, lighting, or illustration details are not makeup application.",
-      "If IMAGE 2 is identical or nearly identical to IMAGE 1, or if no convincing user-applied makeup pigment is visible in IMAGE 2 relative to IMAGE 1, set makeupDetected=false.",
-      "If makeupDetected=false, scores MUST be completion 0-2, theme 0-2, blending 0-2, symmetry 0-2, harmony 0-1, polish 0-1 (maximum total 10). Feedback must explicitly say that no clear applied makeup was detected.",
-      "If makeupDetected=true, evaluate only the visible differences introduced in IMAGE 2, using the requested style and exact category maxima. A few small marks must not receive high completion or polish scores.",
-      "Never infer makeup from the model's attractiveness or from the BEFORE image. Return only the required JSON."
+    const judgingInstructions = [
+      "ROLE: You are the strict, fair professional makeup evaluator for Cheekbone Studio.",
+      "IMAGE ORDER IS CRITICAL: IMAGE 1 is BEFORE, the original client portrait before the user's makeup. IMAGE 2 is AFTER, the same portrait after the user's makeup application.",
+      "Compare the two images directly. Judge ONLY makeup pigment or makeup effects that are visibly added or changed in IMAGE 2 compared with IMAGE 1.",
+      "Do NOT award points for features already visible in IMAGE 1, including natural lip colour, natural brows, eyelashes, facial structure, skin tone, face shading, highlights, hair, lighting, beauty, attractiveness, illustration details, or the portrait's original design.",
+      "Do NOT assume makeup exists just because the AFTER image looks attractive, colourful, polished, or different in lighting. A difference counts only when it is reasonably identifiable as user-applied makeup.",
+      "MAKEUP DETECTION: Set makeupDetected=true when ANY identifiable user-applied makeup pigment or effect is visibly present in IMAGE 2 and absent from IMAGE 1. One successfully applied makeup category or facial area is enough to count as makeup. Do not require a complete face of makeup.",
+      "Set makeupDetected=false ONLY when there is no identifiable user-applied makeup change at all, or when all apparent differences are explained by lighting, compression, framing, or position. If a visible blush, eyeshadow, eyeliner, lipstick, foundation, or other makeup application is genuinely added, makeupDetected MUST be true even when the look is incomplete or imperfect.",
+      "If makeupDetected=false, set every score to 0. Feedback must clearly explain that no clear user-applied makeup was detected. Never use this zero-score outcome merely because the makeup is partial, subtle, uneven, or poorly blended.",
+      "If makeupDetected=true, evaluate the makeup that is actually present. An incomplete look must still earn credit for the work that is visibly completed. Do not treat one applied category as no makeup, and do not collapse the entire score because other categories are unfinished.",
+      "SCORING RUBRIC — use whole-number scores and never exceed the category maximum:",
+      "1. completion (0-25): how fully the requested makeup look is visibly applied across the relevant facial areas. Consider missing elements and coverage. This category should reflect how much of the requested look is complete; it must NOT erase credit earned in the other categories for makeup that is visibly and successfully applied.",
+      "2. theme (0-20): how clearly the applied makeup matches the requested theme, style, occasion, or brief. Judge only the makeup changes, not the portrait or background.",
+      "3. blending (0-20): smoothness of transitions, softness of edges, absence of harsh patches, streaks, or muddy overlaps. Assess the blending of the makeup that is present. If only one area is made up, judge that area rather than automatically assigning zero.",
+      "4. symmetry (0-15): balance and placement of corresponding makeup on both sides of the face where the chosen look calls for symmetry. Do not penalize intentional asymmetry that suits the requested style.",
+      "5. harmony (0-10): coordination of the applied colours with one another and with the requested theme. Do not require a particular colour family if the brief allows creative interpretation.",
+      "6. polish (0-10): overall finish, precision, consistency, and intentionality of the applied makeup. This is not a score for the person's natural appearance.",
+      "CALIBRATION: Scores should reflect demonstrated quality, not effort or assumed intent. Reserve near-maximum scores for clearly complete, skillful, well-blended work. A partially completed look should receive a lower completion score, but it can still earn meaningful points for theme, blending, symmetry, harmony, and polish wherever those qualities can be judged from the makeup that is present.",
+      "PARTIAL-MAKEUP FAIRNESS EXAMPLE: If the user has clearly applied blush to both cheeks but has not added eyeshadow, eyeliner, or lipstick, makeupDetected=true. Award points for the visible blush's placement, colour choice, symmetry, blending, and finish. Keep completion lower because only part of the requested look is done. Depending on quality and the brief, a single clearly applied makeup category may reasonably produce an overall score around 20-40/100; do not force it to 0-10 just because the rest of the face is unfinished.",
+      "Do not inflate scores: a visible application does not automatically deserve a high score. Give low scores in the specific categories where technique is weak, while preserving fair credit in categories where the visible result performs well.",
+      "FEEDBACK: Return 3 to 5 short, specific, constructive points. Mention visible strengths and the most useful improvements. Do not claim a feature is present unless it can be seen in the AFTER image relative to BEFORE. If makeupDetected=false, explicitly state that no clear applied makeup was detected.",
+      "Return only the JSON object required by the schema. No markdown, no extra keys."
     ].join(" ");
 
     const response = await fetch("https://api.openai.com/v1/responses", {
       method: "POST",
-      headers: { Authorization: `Bearer ${env.OPENAI_API_KEY}`, "Content-Type": "application/json" },
+      headers: {
+        Authorization: `Bearer ${env.OPENAI_API_KEY}`,
+        "Content-Type": "application/json"
+      },
       body: JSON.stringify({
         model: env.OPENAI_MODEL || "gpt-4.1-mini",
         store: false,
-        input: [{ role: "user", content: [
-          { type: "input_text", text: comparisonInstructions + "\n\nCLIENT/THEME JUDGING BRIEF:\n" + prompt },
-          { type: "input_text", text: "IMAGE 1 — BEFORE (original portrait, no user makeup):" },
-          { type: "input_image", image_url: beforeImageData, detail: "high" },
-          { type: "input_text", text: "IMAGE 2 — AFTER (portrait after user makeup application):" },
-          { type: "input_image", image_url: imageData, detail: "high" }
-        ] }],
-        text: { format: { type: "json_schema", name: "cheekbone_judgement", strict: true, schema: SCHEMA } }
+        input: [{
+          role: "user",
+          content: [
+            {
+              type: "input_text",
+              text: judgingInstructions + "\n\nCLIENT / THEME BRIEF:\n" + prompt.trim()
+            },
+            {
+              type: "input_text",
+              text: "IMAGE 1 — BEFORE: original portrait before user-applied makeup."
+            },
+            { type: "input_image", image_url: beforeImageData, detail: "high" },
+            {
+              type: "input_text",
+              text: "IMAGE 2 — AFTER: same portrait after user-applied makeup."
+            },
+            { type: "input_image", image_url: imageData, detail: "high" }
+          ]
+        }],
+        text: {
+          format: {
+            type: "json_schema",
+            name: "cheekbone_judgement",
+            strict: true,
+            schema: SCHEMA
+          }
+        }
       })
     });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error?.message || "OpenAI request failed.");
+
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(data.error?.message || `OpenAI request failed (${response.status}).`);
+    }
+
     let resultText = "";
     for (const item of data.output || []) {
-      if (item.type === "message") for (const part of item.content || []) if (part.type === "output_text") resultText += part.text;
+      if (item.type !== "message") continue;
+      for (const part of item.content || []) {
+        if (part.type === "output_text" && typeof part.text === "string") {
+          resultText += part.text;
+        }
+      }
     }
+
     if (!resultText) throw new Error("No AI result returned.");
+
     const scores = JSON.parse(resultText);
-    if (typeof scores.makeupDetected !== "boolean") throw new Error("Missing makeup evidence decision.");
-    const scoreLimits = scores.makeupDetected ? LIMITS : { completion: 2, theme: 2, blending: 2, symmetry: 2, harmony: 1, polish: 1 };
-    for (const [key, max] of Object.entries(scoreLimits)) {
-      if (!Number.isInteger(scores[key]) || scores[key] < 0 || scores[key] > max) throw new Error(`Invalid score: ${key}`);
+    if (typeof scores.makeupDetected !== "boolean") {
+      throw new Error("Missing makeup evidence decision.");
     }
-    if (!Array.isArray(scores.feedback) || scores.feedback.length < 1 || scores.feedback.some(x => typeof x !== "string")) throw new Error("Invalid feedback.");
+    if (!Array.isArray(scores.feedback) ||
+        scores.feedback.length < 1 ||
+        scores.feedback.some(item => typeof item !== "string" || !item.trim())) {
+      throw new Error("Invalid feedback.");
+    }
+
+    // Enforce score limits on the server, not only through the model prompt.
+    for (const [key, max] of Object.entries(LIMITS)) {
+      if (!Number.isInteger(scores[key]) || scores[key] < 0 || scores[key] > max) {
+        throw new Error(`Invalid score: ${key}`);
+      }
+    }
+
+    // Zero scores are reserved strictly for cases where no user-applied makeup is detected.
+    // Partial or imperfect makeup must be scored by its visible quality and completeness.
+    if (!scores.makeupDetected) {
+      for (const key of Object.keys(LIMITS)) scores[key] = 0;
+
+      const noMakeupMessage =
+        "Tiada aplikasi solekan yang jelas dikesan apabila gambar AFTER dibandingkan dengan gambar BEFORE. Cuba aplikasikan solekan yang lebih ketara dan hantar semula.";
+      scores.feedback = [
+        noMakeupMessage,
+        ...scores.feedback.filter(item =>
+          !/no clear (user[- ]applied )?makeup|no makeup detected|tiada solekan/i.test(item)
+        )
+      ].slice(0, 5);
+    }
+
     const total = Object.keys(LIMITS).reduce((sum, key) => sum + scores[key], 0);
-    return json({ resultText: JSON.stringify({ ...scores, total }) });
+    return json({
+      resultText: JSON.stringify({
+        makeupDetected: scores.makeupDetected,
+        completion: scores.completion,
+        theme: scores.theme,
+        blending: scores.blending,
+        symmetry: scores.symmetry,
+        harmony: scores.harmony,
+        polish: scores.polish,
+        feedback: scores.feedback.slice(0, 5),
+        total
+      })
+    });
   } catch (error) {
-    try { await refundEvaluationCredit(env, accessToken, uid, reservation.source); }
-    catch (refundError) { console.error("AI Judge token refund failed:", refundError); }
-    return json({ error: error.message || "Evaluation failed. Token refund was attempted." }, 502);
+    try {
+      await refundEvaluationCredit(env, accessToken, uid, reservation.source);
+    } catch (refundError) {
+      console.error("AI Judge token refund failed:", refundError);
+    }
+    return json({
+      error: error.message || "Evaluation failed. Token refund was attempted."
+    }, 502);
   }
 }
 
