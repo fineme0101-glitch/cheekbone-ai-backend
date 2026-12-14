@@ -143,7 +143,7 @@ async function authenticateFirebase(request, env) {
 
 
 async function isGoogleProviderAccount(request, env) {
-  const idToken = (request.headers.get("Authorization") || "").replace(/^Bearer\\s+/, "");
+  const idToken = (request.headers.get("Authorization") || "").replace(/^Bearer\s+/, "");
   if (!idToken || !env.FIREBASE_WEB_API_KEY) return false;
   const response = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${env.FIREBASE_WEB_API_KEY}`, {
     method: "POST",
@@ -353,7 +353,8 @@ async function firestoreCommit(env, accessToken, transaction, writes) {
 }
 
 function documentName(env, path) {
-  return `${firestoreBase(env)}/${path}`;
+  if (!env.FIREBASE_PROJECT_ID) throw new Error("FIREBASE_PROJECT_ID is missing.");
+  return `projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents/${path}`;
 }
 
 async function transactWallet(env, accessToken, uid, mutator, extraReads = []) {
@@ -556,50 +557,170 @@ async function refundEvaluationCredit(env, accessToken, uid, source) {
 
 async function handleJudge(request, env, accessToken, uid, body) {
   if (!env.OPENAI_API_KEY) return json({ error: "OPENAI_API_KEY is missing." }, 500);
+
+  const beforeImageData = body?.beforeImageData;
   const imageData = body?.imageData;
   const prompt = body?.prompt;
-  if (typeof imageData !== "string" || !/^data:image\/(png|jpeg|jpg|webp);base64,/i.test(imageData)) return json({ error: "Invalid image data." }, 400);
-  if (imageData.length > 8000000) return json({ error: "Image too large." }, 413);
-  if (typeof prompt !== "string" || prompt.length < 20 || prompt.length > 6000) return json({ error: "Invalid judging prompt." }, 400);
+
+  const validImage = value =>
+    typeof value === "string" &&
+    /^data:image\/(png|jpeg|jpg|webp);base64,/i.test(value);
+
+  if (!validImage(beforeImageData)) {
+    return json({ error: "Invalid BEFORE image data." }, 400);
+  }
+  if (!validImage(imageData)) {
+    return json({ error: "Invalid AFTER image data." }, 400);
+  }
+  if (beforeImageData.length > 8000000 || imageData.length > 8000000) {
+    return json({ error: "Before/after image too large." }, 413);
+  }
+  if (typeof prompt !== "string" || prompt.trim().length < 20 || prompt.length > 6000) {
+    return json({ error: "Invalid judging prompt." }, 400);
+  }
 
   const reservation = await reserveEvaluationCredit(env, accessToken, uid);
+
   try {
+    const judgingInstructions = [
+      "ROLE: You are the strict, fair professional makeup evaluator for Cheekbone Studio.",
+      "IMAGE ORDER IS CRITICAL: IMAGE 1 is BEFORE, the original client portrait before the user's makeup. IMAGE 2 is AFTER, the same portrait after the user's makeup application.",
+      "Compare the two images directly. Judge ONLY makeup pigment or makeup effects that are visibly added or changed in IMAGE 2 compared with IMAGE 1.",
+      "Do NOT award points for features already visible in IMAGE 1, including natural lip colour, natural brows, eyelashes, facial structure, skin tone, face shading, highlights, hair, lighting, beauty, attractiveness, illustration details, or the portrait's original design.",
+      "Do NOT assume makeup exists just because the AFTER image looks attractive, colourful, polished, or different in lighting. A difference counts only when it is reasonably identifiable as user-applied makeup.",
+      "MAKEUP DETECTION: Set makeupDetected=true when ANY identifiable user-applied makeup pigment or effect is visibly present in IMAGE 2 and absent from IMAGE 1. One successfully applied makeup category or facial area is enough to count as makeup. Do not require a complete face of makeup.",
+      "Set makeupDetected=false ONLY when there is no identifiable user-applied makeup change at all, or when all apparent differences are explained by lighting, compression, framing, or position. If a visible blush, eyeshadow, eyeliner, lipstick, foundation, or other makeup application is genuinely added, makeupDetected MUST be true even when the look is incomplete or imperfect.",
+      "If makeupDetected=false, set every score to 0. Feedback must clearly explain that no clear user-applied makeup was detected. Never use this zero-score outcome merely because the makeup is partial, subtle, uneven, or poorly blended.",
+      "If makeupDetected=true, evaluate the makeup that is actually present. An incomplete look must still earn credit for the work that is visibly completed. Do not treat one applied category as no makeup, and do not collapse the entire score because other categories are unfinished.",
+      "SCORING RUBRIC — use whole-number scores and never exceed the category maximum:",
+      "1. completion (0-25): how fully the requested makeup look is visibly applied across the relevant facial areas. Consider missing elements and coverage. This category should reflect how much of the requested look is complete; it must NOT erase credit earned in the other categories for makeup that is visibly and successfully applied.",
+      "2. theme (0-20): how clearly the applied makeup matches the requested theme, style, occasion, or brief. Judge only the makeup changes, not the portrait or background.",
+      "3. blending (0-20): smoothness of transitions, softness of edges, absence of harsh patches, streaks, or muddy overlaps. Assess the blending of the makeup that is present. If only one area is made up, judge that area rather than automatically assigning zero.",
+      "4. symmetry (0-15): balance and placement of corresponding makeup on both sides of the face where the chosen look calls for symmetry. Do not penalize intentional asymmetry that suits the requested style.",
+      "5. harmony (0-10): coordination of the applied colours with one another and with the requested theme. Do not require a particular colour family if the brief allows creative interpretation.",
+      "6. polish (0-10): overall finish, precision, consistency, and intentionality of the applied makeup. This is not a score for the person's natural appearance.",
+      "CALIBRATION: Scores must reflect both completion AND execution quality. Visible pigment proves makeup was applied, but it does not by itself prove good technique. Reserve high scores for controlled placement, intentional colour choices, even application, smooth blending, balanced proportions, and a polished finish.",
+      "MESSY / SCRIBBLE-LIKE APPLICATION: If makeup looks like rough paint marks, obvious circles or blocks of colour, patchy or streaky pigment, uneven placement, harsh unblended edges, mismatched intensity, or accidental-looking smears, score it strictly. In such cases makeupDetected=true, but the overall score should commonly fall around 20-35/100 depending on how much makeup is complete and how severe the technique problems are. Do not award 60+ merely because several makeup categories contain visible colour.",
+      "PARTIAL BUT NEAT APPLICATION: If only one or two makeup categories are completed but the visible application is controlled, well placed, harmonious, and blended, give meaningful credit for those demonstrated skills while keeping completion lower. A single neat makeup category may reasonably score around 20-40/100 depending on quality and the brief.",
+      "HIGH-SCORE STANDARD: Scores around 60 or above require more than visible makeup: the look should be reasonably complete, deliberately placed, well blended, balanced, and coherent with the theme. Scores above 80 should be reserved for consistently polished work with only minor issues.",
+      "Do not inflate scores: a visible application does not automatically deserve a high score. Penalize messy or scribble-like technique in blending, symmetry, harmony, and polish as applicable. Preserve credit for makeup that is genuinely present, but do not confuse detection with quality.",
+      "FEEDBACK: Return 3 to 5 short, specific, constructive points. Mention visible strengths and the most useful improvements. Do not claim a feature is present unless it can be seen in the AFTER image relative to BEFORE. If makeupDetected=false, explicitly state that no clear applied makeup was detected.",
+      "Return only the JSON object required by the schema. No markdown, no extra keys."
+    ].join(" ");
+
     const response = await fetch("https://api.openai.com/v1/responses", {
       method: "POST",
-      headers: { Authorization: `Bearer ${env.OPENAI_API_KEY}`, "Content-Type": "application/json" },
+      headers: {
+        Authorization: `Bearer ${env.OPENAI_API_KEY}`,
+        "Content-Type": "application/json"
+      },
       body: JSON.stringify({
         model: env.OPENAI_MODEL || "gpt-4.1-mini",
         store: false,
-        input: [{ role: "user", content: [
-          { type: "input_text", text: prompt + "\nFAIR JUDGING RULES (MANDATORY): Judge the visible result, not an imagined checklist of products. Detect user-applied makeup by visible changes created by makeup products (including foundation/base, blush, bronzer, contour, highlight, eyeshadow, eyeliner, mascara/lashes, brows and lipstick); do not mistake naturally occurring facial features, natural skin/lip/brow color, hair, lighting or beauty of the face for applied makeup. Set makeupDetected=false only when there is no convincing visible evidence of user-applied makeup. When false, cap completion=2, theme=2, blending=2, symmetry=2, harmony=1, polish=1 (10 total); when true, use the full category maxima. Score completion according to the amount, coverage and execution of makeup actually visible, not the number of product types used. Do not deduct heavily merely because optional suggested products, colors, metallic finishes, dramatic lashes or other styling effects are absent. Separate explicit required elements from optional inspiration in the supplied client brief. For mixed themes or briefs combining an occasion and an aesthetic (for example bridal + Met Gala/high fashion), assess both: judge whether the makeup fulfills the requested bridal/radiant/flawless finish as well as the high-fashion mood; do not let one phrase erase the other. Theme score must reflect the full supplied theme description, target color mood, keywords and occasion, while allowing a coherent interpretation rather than demanding one exact look. Judge technique and blending from visible edges, transitions, placement, symmetry and finish; do not infer poor technique solely from missing metallic colors or dramatic effects. Judge symmetry and placement independently from theme compliance. Judge color harmony based on whether the colors work together and suit the requested look, not whether they match one prescribed palette exactly. Judge polish based on visible neatness and finish. Be consistent: similar visible quality should receive similar scores. Do not label a visibly complete, neat makeup look BASIC/INCOMPLETE solely because it is soft, understated or less dramatic than the theme inspiration. Feedback must cite visible evidence, explain the main score deductions fairly, and give practical improvements; never claim a product or effect is absent unless it is genuinely not visible. Never award points for attractiveness or untouched areas. Return the required JSON fields." },
-          { type: "input_image", image_url: imageData, detail: "high" }
-        ] }],
-        text: { format: { type: "json_schema", name: "cheekbone_judgement", strict: true, schema: SCHEMA } }
+        input: [{
+          role: "user",
+          content: [
+            {
+              type: "input_text",
+              text: judgingInstructions + "\n\nCLIENT / THEME BRIEF:\n" + prompt.trim()
+            },
+            {
+              type: "input_text",
+              text: "IMAGE 1 — BEFORE: original portrait before user-applied makeup."
+            },
+            { type: "input_image", image_url: beforeImageData, detail: "high" },
+            {
+              type: "input_text",
+              text: "IMAGE 2 — AFTER: same portrait after user-applied makeup."
+            },
+            { type: "input_image", image_url: imageData, detail: "high" }
+          ]
+        }],
+        text: {
+          format: {
+            type: "json_schema",
+            name: "cheekbone_judgement",
+            strict: true,
+            schema: SCHEMA
+          }
+        }
       })
     });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error?.message || "OpenAI request failed.");
+
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(data.error?.message || `OpenAI request failed (${response.status}).`);
+    }
+
     let resultText = "";
     for (const item of data.output || []) {
-      if (item.type === "message") for (const part of item.content || []) if (part.type === "output_text") resultText += part.text;
+      if (item.type !== "message") continue;
+      for (const part of item.content || []) {
+        if (part.type === "output_text" && typeof part.text === "string") {
+          resultText += part.text;
+        }
+      }
     }
+
     if (!resultText) throw new Error("No AI result returned.");
+
     const scores = JSON.parse(resultText);
-    if (typeof scores.makeupDetected !== "boolean") throw new Error("Missing makeup evidence decision.");
-    const scoreLimits = scores.makeupDetected ? LIMITS : { completion: 2, theme: 2, blending: 2, symmetry: 2, harmony: 1, polish: 1 };
-    for (const [key, max] of Object.entries(scoreLimits)) {
-      if (!Number.isInteger(scores[key]) || scores[key] < 0 || scores[key] > max) throw new Error(`Invalid score: ${key}`);
+    if (typeof scores.makeupDetected !== "boolean") {
+      throw new Error("Missing makeup evidence decision.");
     }
-    if (!Array.isArray(scores.feedback) || scores.feedback.length < 1 || scores.feedback.some(x => typeof x !== "string")) throw new Error("Invalid feedback.");
+    if (!Array.isArray(scores.feedback) ||
+        scores.feedback.length < 1 ||
+        scores.feedback.some(item => typeof item !== "string" || !item.trim())) {
+      throw new Error("Invalid feedback.");
+    }
+
+    // Enforce score limits on the server, not only through the model prompt.
+    for (const [key, max] of Object.entries(LIMITS)) {
+      if (!Number.isInteger(scores[key]) || scores[key] < 0 || scores[key] > max) {
+        throw new Error(`Invalid score: ${key}`);
+      }
+    }
+
+    // Zero scores are reserved strictly for cases where no user-applied makeup is detected.
+    // Partial or imperfect makeup must be scored by its visible quality and completeness.
+    if (!scores.makeupDetected) {
+      for (const key of Object.keys(LIMITS)) scores[key] = 0;
+
+      const noMakeupMessage =
+        "Tiada aplikasi solekan yang jelas dikesan apabila gambar AFTER dibandingkan dengan gambar BEFORE. Cuba aplikasikan solekan yang lebih ketara dan hantar semula.";
+      scores.feedback = [
+        noMakeupMessage,
+        ...scores.feedback.filter(item =>
+          !/no clear (user[- ]applied )?makeup|no makeup detected|tiada solekan/i.test(item)
+        )
+      ].slice(0, 5);
+    }
+
     const total = Object.keys(LIMITS).reduce((sum, key) => sum + scores[key], 0);
-    return json({ resultText: JSON.stringify({ ...scores, total }) });
+    return json({
+      resultText: JSON.stringify({
+        makeupDetected: scores.makeupDetected,
+        completion: scores.completion,
+        theme: scores.theme,
+        blending: scores.blending,
+        symmetry: scores.symmetry,
+        harmony: scores.harmony,
+        polish: scores.polish,
+        feedback: scores.feedback.slice(0, 5),
+        total
+      })
+    });
   } catch (error) {
-    try { await refundEvaluationCredit(env, accessToken, uid, reservation.source); }
-    catch (refundError) { console.error("AI Judge token refund failed:", refundError); }
-    return json({ error: error.message || "Evaluation failed. Token refund was attempted." }, 502);
+    try {
+      await refundEvaluationCredit(env, accessToken, uid, reservation.source);
+    } catch (refundError) {
+      console.error("AI Judge token refund failed:", refundError);
+    }
+    return json({
+      error: error.message || "Evaluation failed. Token refund was attempted."
+    }, 502);
   }
 }
-
 
 function accountDeletionPage(env) {
   const projectId = String(env.FIREBASE_PROJECT_ID || "cheekbone-studio");
